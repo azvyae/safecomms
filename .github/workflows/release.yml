@@ -1,0 +1,69 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir dist
+          for os in windows linux darwin; do
+            for arch in amd64 arm64; do
+              ext=""
+              if [ "$os" = windows ]; then ext=.exe; fi
+              GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" \
+                -o "dist/safecomms-$os-$arch$ext" ./cmd/safecomms
+            done
+          done
+          cd dist
+          sha256sum safecomms-* > checksums.txt
+          cat checksums.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+  smoke:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: safecomms-windows-amd64.exe
+          - os: ubuntu-latest
+            file: safecomms-linux-amd64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "${{ matrix.file }}" --pattern checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          chmod +x "${{ matrix.file }}"
+      - name: Version
+        run: |
+          "./${{ matrix.file }}" version | tee version.txt
+          grep -F "${GITHUB_REF_NAME#v}" version.txt
+      - name: Doctor
+        run: |
+          code=0
+          "./${{ matrix.file }}" doctor || code=$?
+          # 1 means a check failed, which a CI network may cause. Anything else is a crash.
+          [ "$code" -le 1 ]

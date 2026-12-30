@@ -1,0 +1,8 @@
+/safecomms
+/safecomms-*
+*.exe
+*.test
+/dist/
+/site/node_modules/
+/site/build/
+/site/.wrangler/

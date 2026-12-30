@@ -1,0 +1,23 @@
+{
+    "name": "safecomms-web",
+    "private": true,
+    "type": "module",
+    "description": "The website and rendezvous Worker of SafeComms at safecomms.azvya.dev",
+    "license": "MIT",
+    "scripts": {
+        "build": "bun scripts/build.ts",
+        "deploy": "node node_modules/wrangler/bin/wrangler.js deploy",
+        "dev": "bun --watch scripts/dev.ts",
+        "format": "biome check --write .",
+        "lint": "biome check .",
+        "preview": "bun run build && node node_modules/wrangler/bin/wrangler.js dev",
+        "test": "bun test"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "^2.5.0",
+        "wrangler": "^4.177.0"
+    },
+    "dependencies": {
+        "gsap": "^3.15.1"
+    }
+}

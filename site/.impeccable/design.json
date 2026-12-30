@@ -1,0 +1,55 @@
+{
+    "schemaVersion": 2,
+    "generatedAt": "2026-12-30T13:30:00Z",
+    "title": "Design System: SafeComms",
+    "extensions": {
+        "colorMeta": {
+            "signal-amber": { "role": "primary", "displayName": "Signal amber", "canonical": "#ffb000", "tonalRamp": ["#3d2a00", "#7a5400", "#b87f00", "#ffb000", "#ffd06b"] },
+            "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#0c0d0e", "tonalRamp": ["#000000", "#0c0d0e", "#17191b", "#3a3e41", "#aeb2b0", "#ecece8"] },
+            "paper": { "role": "neutral", "displayName": "Photocopy paper", "canonical": "#e4e7e4", "tonalRamp": ["#0e0f10", "#434846", "#a9aeab", "#e4e7e4"] }
+        },
+        "typographyMeta": {
+            "display": { "displayName": "Display", "purpose": "Page headings, Archivo at width 62." },
+            "label": { "displayName": "Machine", "purpose": "Commands, field names, markings and numbers." }
+        },
+        "shadows": [],
+        "motion": [
+            { "name": "out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Ink over the record (450 ms) and the copy stamp (280 ms)." }
+        ],
+        "breakpoints": [
+            { "name": "one-screen", "value": "75rem" },
+            { "name": "one-column", "value": "60rem" },
+            { "name": "phone", "value": "44rem" },
+            { "name": "narrow", "value": "30rem" }
+        ]
+    },
+    "components": [
+        {
+            "name": "Command",
+            "kind": "custom",
+            "refersTo": "command",
+            "description": "A command with its copy button.",
+            "html": "<div class=\"ds-command\"><code>safecomms</code><button>Copy</button></div>",
+            "css": ".ds-command{display:grid;grid-template-columns:1fr auto;background:#000;border:1px solid #3a3e41;color:#ecece8;font:400 15px/1.55 'Chivo Mono',monospace}.ds-command code{padding:12px 14px}.ds-command button{background:#ffb000;border:0;color:#0e0f10;font:700 15px Archivo,sans-serif;min-width:100px;min-height:44px}"
+        },
+        {
+            "name": "Primary button",
+            "kind": "button",
+            "refersTo": "button-primary",
+            "description": "The one action of a part.",
+            "html": "<button class=\"ds-button\">Install SafeComms</button>",
+            "css": ".ds-button{background:#ffb000;border:0;color:#0e0f10;font:700 17px Archivo,sans-serif;padding:16px 22px}.ds-button:hover{background:#ecece8}"
+        }
+    ],
+    "narrative": {
+        "northStar": "The file and the wire",
+        "overview": "Two materials: the console where the session happens and the paper where things are written down to be checked. Redaction always answers who cannot read something.",
+        "keyCharacteristics": ["Meaningful redaction", "One signal colour in whole fields", "Square, flat, ruled", "Markings of its own"],
+        "rules": [
+            { "name": "The one signal rule", "body": "Amber is the only hue.", "section": "colors" },
+            { "name": "The machine voice rule", "body": "Mono is for what a machine printed or what is typed into one.", "section": "typography" }
+        ],
+        "dos": ["Keep the limits fully legible."],
+        "donts": ["Don't use a real agency's name, seal or classification marking.", "Don't add green, glow, scan lines or gradients."]
+    }
+}

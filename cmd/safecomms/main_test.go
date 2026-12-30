@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pion/stun/v4"
+
+	"github.com/azvyae/safecomms/internal/sigtest"
+	"github.com/azvyae/safecomms/internal/words"
+)
+
+func noEnv(string) string { return "" }
+
+func TestFlags(t *testing.T) {
+	c, err := parse([]string{"doctor", "--show-address", "--server", "http://x", "--stun", "a:1", "--stun=b:2"}, noEnv)
+	if err != nil || !c.showAddr || c.server != "http://x" || !slices.Equal(c.stun, []string{"a:1", "b:2"}) || !slices.Equal(c.args, []string{"doctor"}) {
+		t.Errorf("%+v %v", c, err)
+	}
+	c, _ = parse([]string{"--plain", "new"}, func(string) string { return "http://env" })
+	if !c.plain || c.server != "http://env" || c.stun[0] != defaultSTUN || c.args[0] != "new" {
+		t.Errorf("%+v", c)
+	}
+	if c, _ = parse([]string{"--stun", ""}, noEnv); c.stun != nil || c.server != defaultServer {
+		t.Errorf("%+v", c)
+	}
+	if _, err := parse([]string{"--nope"}, noEnv); err == nil {
+		t.Error("an unknown option was accepted")
+	}
+}
+
+func TestUTF8(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if !utf8Terminal("linux", env(map[string]string{"LANG": "en_US.UTF-8"})) || utf8Terminal("linux", env(map[string]string{"LC_ALL": "C", "LANG": "en_US.UTF-8"})) || utf8Terminal("darwin", noEnv) || !utf8Terminal("windows", noEnv) {
+		t.Error("wrong guess")
+	}
+}
+
+// screen collects output and waits for lines in it.
+type screen struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *screen) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *screen) wait(t *testing.T, pattern string) string {
+	t.Helper()
+	re := regexp.MustCompile("(?m)^" + pattern + "$")
+	for range 1000 {
+		s.mu.Lock()
+		text := s.b.String()
+		s.mu.Unlock()
+		if m := re.FindString(text); m != "" {
+			return m
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%q did not come. Output:\n%s", pattern, s.b.String())
+	return ""
+}
+
+func TestPlain(t *testing.T) {
+	t.Setenv("SAFECOMMS_NO_OPEN", "1")
+	h := httptest.NewServer(&sigtest.Server{})
+	defer h.Close()
+	phrase, _ := words.New()
+	c := config{server: h.URL, loopback: true}
+	type side struct {
+		in   *io.PipeWriter
+		out  *screen
+		code chan int
+	}
+	begin := func(phrase string) side {
+		r, w := io.Pipe()
+		s := side{w, &screen{}, make(chan int, 1)}
+		go func() { s.code <- plain(r, s.out, c, phrase) }()
+		return s
+	}
+	a, b := begin(phrase), begin("")
+	b.out.wait(t, `\[status\] type the 16 words and press Enter`)
+	fmt.Fprintln(b.in, phrase)
+	seal := a.out.wait(t, `\[open\] seal: [a-z]+ [a-z]+ [a-z]+ [a-z]+ path: direct, same network`)
+	if b.out.wait(t, `\[open\] .*`) != seal {
+		t.Error("the seals differ")
+	}
+	for _, l := range []string{"deriving keys", "contacting rendezvous", "paired", "connecting", "handshake"} {
+		a.out.wait(t, `\[status\] `+l)
+	}
+
+	fmt.Fprintln(a.in, "hello https://example.com/x")
+	b.out.wait(t, `\[them\] hello https://example.com/x`)
+	b.out.wait(t, `\[link\] 1 https://example.com/x`)
+	fmt.Fprintln(b.in, "/open 1")
+	b.out.wait(t, `\[opened\] https://example.com/x`)
+
+	dir := t.TempDir()
+	data := make([]byte, 200_000)
+	rand.Read(data)
+	os.WriteFile(filepath.Join(dir, "my photo.jpg"), data, 0o600)
+	fmt.Fprintf(a.in, "/send \"%s\"\n", filepath.Join(dir, "my photo.jpg"))
+	b.out.wait(t, `\[file\] 2 my photo.jpg 200000`)
+	a.out.wait(t, `\[sent\] my photo.jpg 200000`)
+	fmt.Fprintf(b.in, "/save 2 %s\n", dir)
+	b.out.wait(t, `\[saved\] .*my photo \(1\)\.jpg`)
+	if got, _ := os.ReadFile(filepath.Join(dir, "my photo (1).jpg")); !bytes.Equal(got, data) {
+		t.Error("the saved file differs")
+	}
+	fmt.Fprintln(b.in, "/what")
+	b.out.wait(t, `\[error\] there is no command /what.*`)
+
+	a.in.Close() // the end of the input burns
+	a.out.wait(t, `\[ended\] you burned the channel`)
+	b.out.wait(t, `\[ended\] the other side burned the channel`)
+	if x, y := <-a.code, <-b.code; x != 0 || y != 0 {
+		t.Error("exit codes", x, y)
+	}
+}
+
+func TestPlainFails(t *testing.T) {
+	h := httptest.NewServer(&sigtest.Server{Wait: time.Second})
+	defer h.Close()
+	phrase, _ := words.New()
+	var out screen
+	if plain(strings.NewReader(""), &out, config{server: h.URL, loopback: true}, phrase) != 1 {
+		t.Error("exit code")
+	}
+	out.wait(t, `\[status\] waiting for the other side 1s`)
+	out.wait(t, `\[error\] the other side did not come in time`)
+	out.wait(t, `\[hint\] Both must press Enter.*`)
+	if plain(strings.NewReader("one two\n"), &out, config{server: h.URL}, "") != 1 {
+		t.Error("exit code")
+	}
+	out.wait(t, `\[error\] word 1, "one", is not .*|\[error\] word 2, .*|\[error\] a passphrase has 16 words, this one has 2`)
+}
+
+// stunServer answers binding requests with the sender's address, port plus add.
+func stunServer(t *testing.T, add int) string {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			m := &stun.Message{Raw: append([]byte(nil), buf[:n]...)}
+			if m.Decode() != nil {
+				continue
+			}
+			res := stun.MustBuild(stun.NewTransactionIDSetter(m.TransactionID), stun.BindingSuccess, &stun.XORMappedAddress{IP: net.IPv4(203, 0, 113, 77), Port: from.Port + add})
+			conn.WriteToUDP(res.Raw, from)
+		}
+	}()
+	return conn.LocalAddr().String()
+}
+
+func TestDoctor(t *testing.T) {
+	h := httptest.NewServer(&sigtest.Server{Day: "2026-12-30"})
+	defer h.Close()
+	old := natServers
+	defer func() { natServers = old }()
+
+	same := stunServer(t, 0)
+	natServers = [3]string{same, stunServer(t, 0)}
+	var out bytes.Buffer
+	if code := doctor(&out, config{server: h.URL, stun: []string{same}}); code != 0 {
+		t.Error("exit code", code)
+	}
+	for _, want := range []string{"Its day is 2026-12-30", "opens channels", "203.0.x.x", "direct links should work"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q is missing:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "203.0.113.77") {
+		t.Error("the whole address was printed")
+	}
+
+	natServers[1] = stunServer(t, 5)
+	out.Reset()
+	if doctor(&out, config{server: h.URL, stun: []string{same}, showAddr: true}) != 0 || !strings.Contains(out.String(), "Strict NAT") || !strings.Contains(out.String(), "203.0.113.77") {
+		t.Error(out.String())
+	}
+
+	h.Close()
+	out.Reset()
+	if doctor(&out, config{server: h.URL}) != 1 || !strings.Contains(out.String(), "FAIL") {
+		t.Error(out.String())
+	}
+}
+
+func TestMask(t *testing.T) {
+	if got := maskAddress(netip.MustParseAddr("2001:db8:1::1")); got != "2001:db8:..." {
+		t.Error(got)
+	}
+}
+
+// Needs the internet: SAFECOMMS_REAL_STUN=1 go test -run RealSTUN -v ./cmd/safecomms
+func TestRealSTUN(t *testing.T) {
+	if os.Getenv("SAFECOMMS_REAL_STUN") != "1" {
+		t.Skip("SAFECOMMS_REAL_STUN is not set")
+	}
+	var out bytes.Buffer
+	checkNetwork(func(state, format string, a ...any) { fmt.Fprintf(&out, state+" "+format+"\n", a...) }, config{stun: []string{defaultSTUN}})
+	t.Log(out.String())
+	if strings.Contains(out.String(), "FAIL") {
+		t.Error("no answer from the real STUN server")
+	}
+}

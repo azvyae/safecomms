@@ -1,0 +1,1499 @@
+@font-face {
+    font-family: Archivo;
+    src: url(archivo.woff2) format("woff2");
+    font-weight: 400 800;
+    font-stretch: 62% 100%;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Chivo Mono";
+    src: url(chivo-mono.woff2) format("woff2");
+    font-weight: 400 700;
+    font-display: swap;
+}
+
+:root {
+    --ground: #0c0d0e;
+    --raised: #17191b;
+    --rule: #3a3e41;
+    --ink: #ecece8;
+    --quiet: #aeb2b0;
+    --signal: #ffb000;
+    --paper: #e4e7e4;
+    --black: #0e0f10;
+    --paper-quiet: #434846;
+    --mono: "Chivo Mono", ui-monospace, Consolas, monospace;
+    --out: cubic-bezier(0.16, 1, 0.3, 1);
+    --edge: clamp(1rem, 4vw, 3rem);
+    --part: clamp(4.5rem, 9vw, 8rem);
+    color-scheme: dark;
+    /* Grows with very wide screens, so the page keeps its proportions there. */
+    font-size: clamp(100%, 0.86vw, 150%);
+    scrollbar-color: var(--rule) var(--ground);
+    scroll-behavior: smooth;
+    scroll-padding-top: 1.5rem;
+}
+* {
+    box-sizing: border-box;
+    /* A command must show every letter it holds, so "fi" is never one glyph. */
+    /* biome-ignore lint/complexity/noImportantStyles: every `font` shorthand below would reset it. */
+    font-variant-ligatures: none !important;
+    margin: 0;
+}
+body {
+    background: var(--ground);
+    color: var(--ink);
+    font:
+        400 1.0625rem / 1.6 Archivo,
+        "Helvetica Neue",
+        Arial,
+        sans-serif;
+    -webkit-text-size-adjust: 100%;
+    word-spacing: 0.03em;
+}
+::selection {
+    background: var(--signal);
+    color: var(--black);
+}
+:focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 3px;
+}
+a {
+    color: inherit;
+    text-decoration-color: var(--signal);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.25em;
+}
+a:hover {
+    color: var(--signal);
+}
+h1,
+h2,
+.steps h3,
+.limit-list h3,
+.keys dt {
+    font-stretch: 62%;
+    font-weight: 700;
+    text-wrap: balance;
+    word-spacing: 0.09em;
+}
+h1 {
+    font-size: clamp(3.1rem, 7.4vw, 6rem);
+    line-height: 0.95;
+    letter-spacing: -0.012em;
+}
+h2 {
+    font-size: clamp(2.3rem, 4.4vw, 3.75rem);
+    line-height: 1;
+    letter-spacing: -0.008em;
+}
+h3 {
+    line-height: 1.2;
+    text-wrap: balance;
+}
+p,
+dd {
+    text-wrap: pretty;
+}
+ul,
+ol {
+    list-style: none;
+    padding: 0;
+}
+dd {
+    margin: 0;
+}
+code,
+samp,
+kbd {
+    font-family: var(--mono);
+    font-size: 0.92em;
+    word-spacing: 0;
+}
+p code,
+dd :not(pre) > code,
+dd > code,
+dt > code {
+    white-space: nowrap;
+}
+fieldset {
+    border: 0;
+    min-width: 0;
+    padding: 0;
+}
+.wrap {
+    margin-inline: auto;
+    max-width: calc(84rem + 2 * var(--edge));
+    padding-inline: var(--edge);
+}
+.small {
+    color: var(--quiet);
+    font-size: 0.9375rem;
+}
+.hide {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+.skip {
+    background: var(--ink);
+    color: var(--black);
+    left: 1rem;
+    padding: 0.75rem 1rem;
+    position: absolute;
+    top: -6rem;
+    z-index: 5;
+}
+.skip:focus {
+    top: 1rem;
+}
+
+/* The frame: banners, bar, foot */
+.banner {
+    display: flex;
+    justify-content: center;
+    background: var(--signal);
+    color: var(--black);
+    font: 700 0.8125rem / 1.25 var(--mono);
+    padding: 0.375rem 1rem;
+    text-align: center;
+    word-spacing: 0;
+}
+.banner span {
+    flex: 1;
+    padding-inline: calc(var(--edge) - 1rem);
+    text-align: left;
+}
+.banner b + span {
+    text-align: right;
+}
+.top {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2.5rem;
+    padding-block: 0.75rem;
+}
+.brand {
+    align-items: center;
+    display: inline-flex;
+    font-size: 1.3125rem;
+    font-stretch: 75%;
+    font-weight: 700;
+    gap: 0.625rem;
+    min-height: 2.75rem;
+    text-decoration: none;
+}
+.mark {
+    height: 1.875rem;
+    width: 1.875rem;
+}
+.mark .party {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.5;
+}
+.mark .shared {
+    fill: var(--signal);
+}
+.top nav {
+    display: flex;
+    gap: 0 1.75rem;
+}
+.top nav a {
+    font-weight: 500;
+    padding-block: 0.625rem;
+    text-decoration-color: transparent;
+}
+.top nav a:hover,
+.top nav a[aria-current] {
+    text-decoration-color: var(--signal);
+}
+.tongue {
+    display: flex;
+    font: 500 0.875rem / 1 var(--mono);
+    margin-left: auto;
+}
+.tongue > * {
+    border: 1px solid var(--rule);
+    padding: 0.8125rem 0.75rem;
+    text-decoration: none;
+}
+.tongue > * + * {
+    border-left: 0;
+}
+.tongue [aria-current] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--black);
+}
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2rem 4rem;
+    justify-content: space-between;
+    padding-block: 3rem 3.5rem;
+}
+.foot p {
+    color: var(--quiet);
+}
+.foot ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.75rem;
+}
+.foot li a {
+    display: inline-block;
+    padding-block: 0.625rem;
+}
+
+/* Commands, copying, buttons */
+.command {
+    align-items: stretch;
+    background: #000;
+    border: 1px solid var(--rule);
+    color: var(--ink);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+.command .label {
+    align-self: center;
+    color: var(--quiet);
+    font: 400 0.875rem / 1.4 var(--mono);
+    padding: 0.375rem 0.875rem;
+}
+.named pre {
+    border-top: 1px solid var(--rule);
+    grid-column: 1 / -1;
+    grid-row: 2;
+}
+.command pre {
+    align-self: center;
+    font: 400 0.9375rem / 1.55 var(--mono);
+    padding: 0.75rem 0.875rem;
+    white-space: pre-wrap;
+    /* Wraps where the line is full, as a terminal does. */
+    word-break: break-all;
+}
+.command code {
+    font-size: inherit;
+}
+.command button,
+.button {
+    background: var(--signal);
+    border: 0;
+    border-radius: 0;
+    color: var(--black);
+    cursor: pointer;
+    font:
+        700 0.9375rem / 1.2 Archivo,
+        sans-serif;
+}
+.command button {
+    min-height: 2.75rem;
+    min-width: 6.25rem;
+    padding: 0.5rem;
+}
+.command button span {
+    display: inline-block;
+}
+.command button:hover,
+.button:hover {
+    background: var(--ink);
+    color: var(--black);
+}
+.command button:focus-visible {
+    outline-offset: -5px;
+    outline-color: var(--black);
+}
+.command .stamped {
+    background: transparent;
+    color: var(--signal);
+}
+.stamped span {
+    animation: stamp 0.28s var(--out);
+    border: 2px solid;
+    font-family: var(--mono);
+    font-size: 0.8125rem;
+    padding: 0.25rem 0.375rem;
+    rotate: -5deg;
+}
+@keyframes stamp {
+    from {
+        scale: 1.7;
+    }
+}
+.button {
+    display: inline-block;
+    font-size: 1.0625rem;
+    padding: 1rem 1.375rem;
+    text-decoration: none;
+}
+.go {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 1.75rem;
+}
+
+/* Hero: the headline over two screens */
+.hero {
+    display: grid;
+    gap: clamp(1.75rem, 3vw, 2.5rem) 3rem;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    padding-block: clamp(1rem, 2.4vw, 2rem) var(--part);
+}
+.hero h1 span {
+    display: block;
+}
+.pitch {
+    align-self: end;
+    display: grid;
+    gap: 0.875rem;
+}
+.session {
+    grid-column: 1 / -1;
+}
+.screens {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 13.5rem minmax(0, 1fr);
+}
+.owner,
+.wire > p {
+    font: 500 0.875rem / 1.4 var(--mono);
+    padding: 0.5rem 0;
+}
+.wire > p {
+    color: var(--quiet);
+    padding-inline: 1rem;
+}
+.tty {
+    background: #000;
+    border: 1px solid var(--rule);
+    display: grid;
+    font: 400 0.875rem / 1.375rem var(--mono);
+    height: 24.5rem;
+    overflow: hidden;
+    padding: 0.875rem 1.125rem;
+}
+.scene {
+    grid-area: 1 / 1;
+    min-width: 0;
+}
+.scene:not(.open) {
+    visibility: hidden;
+}
+.line {
+    display: flex;
+    gap: 0.75rem;
+    max-width: none;
+    position: relative;
+    text-wrap: wrap;
+}
+.line > b {
+    color: var(--signal);
+    flex: none;
+    font-weight: 500;
+}
+.line > b.them {
+    color: var(--quiet);
+}
+.said > b,
+.shot > b,
+.seal > b {
+    width: 2.75rem;
+}
+.status {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+}
+.status mark {
+    background: var(--signal);
+    color: #000;
+    font-weight: 700;
+    padding-inline: 0.5rem;
+    white-space: nowrap;
+}
+.open .seal {
+    border-bottom: 1px solid var(--rule);
+    margin-block: 0.375rem 0.625rem;
+    padding-bottom: 0.5rem;
+}
+.shot small {
+    display: block;
+    font-size: inherit;
+}
+.shot img {
+    aspect-ratio: 16 / 9;
+    display: block;
+    height: auto;
+    image-rendering: pixelated;
+    margin-block: 0.25rem 0.375rem;
+    max-width: 100%;
+    width: 14rem;
+}
+.bar {
+    background: var(--ink);
+    inset: 0.125rem 0;
+    position: absolute;
+    transform: scaleX(0);
+}
+.status .bar {
+    inset: 0;
+}
+/* A picture is struck out in rows, like the lines around it. */
+.shot .bar {
+    background: linear-gradient(var(--ink) 1.125rem, transparent 0) 0 0 / 100% 1.375rem;
+}
+.caret {
+    align-self: center;
+    background: var(--signal);
+    height: 1.0625rem;
+    margin-left: -0.5rem;
+    width: 0.5rem;
+}
+.prompt {
+    margin-top: 0.375rem;
+}
+.words ol {
+    counter-reset: word;
+    display: grid;
+    gap: 0.625rem 0.5rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-block: 1rem 1.25rem;
+}
+.words li {
+    border-bottom: 1px solid var(--rule);
+    counter-increment: word;
+    min-height: 2.875rem;
+}
+.words li::before {
+    color: var(--quiet);
+    content: counter(word);
+    display: block;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+}
+.words .left {
+    color: var(--signal);
+    font-weight: 700;
+}
+.ticks {
+    display: grid;
+    gap: 2px;
+    grid-template-columns: repeat(30, 1fr);
+    max-width: none;
+}
+.ticks i {
+    background: var(--signal);
+    height: 0.75rem;
+}
+.words .ticks {
+    margin-block: 0.375rem 0.75rem;
+}
+.over {
+    place-self: center;
+    text-align: center;
+}
+.over .line {
+    justify-content: center;
+}
+.over .line + .line {
+    color: var(--quiet);
+}
+.wire dl {
+    border-block: 1px solid var(--rule);
+    display: grid;
+    font: 400 0.875rem / 1.375rem var(--mono);
+    grid-auto-rows: auto;
+    height: 24.5rem;
+    padding-inline: 1rem;
+}
+.wire dl > div {
+    align-content: center;
+    display: grid;
+}
+.wire dl > div + div {
+    border-top: 1px solid var(--rule);
+}
+.wire dt {
+    color: var(--quiet);
+}
+.wire dd span {
+    display: block;
+}
+.covered {
+    background: var(--ink);
+    height: 1.125rem;
+    margin-top: 0.25rem;
+}
+.session figcaption {
+    align-items: center;
+    color: var(--quiet);
+    display: flex;
+    font-size: 0.9375rem;
+    gap: 1rem;
+    justify-content: space-between;
+    min-height: 3.25rem;
+}
+.pause {
+    background: none;
+    border: 1px solid var(--rule);
+    border-radius: 0;
+    color: var(--ink);
+    cursor: pointer;
+    font:
+        500 0.9375rem / 1 Archivo,
+        sans-serif;
+    min-width: 5rem;
+    padding: 0.75rem 1rem;
+}
+.pause:hover {
+    border-color: var(--signal);
+    color: var(--signal);
+}
+
+/* Install */
+.say {
+    display: grid;
+    gap: 1rem;
+    align-content: start;
+}
+.say > p {
+    max-width: 34rem;
+}
+.install {
+    display: grid;
+    gap: 2.5rem 4rem;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    padding-bottom: var(--part);
+}
+.tabs fieldset {
+    display: flex;
+}
+.tabs input,
+.readers input {
+    opacity: 0;
+    position: absolute;
+}
+.tabs label {
+    border: 1px solid transparent;
+    border-bottom: 0;
+    color: var(--quiet);
+    cursor: pointer;
+    font-weight: 600;
+    padding: 0.75rem 1.25rem;
+}
+.tabs label:hover {
+    color: var(--ink);
+}
+.tabs :checked + label {
+    background: var(--raised);
+    border-color: var(--rule);
+    box-shadow: inset 0 3px var(--signal);
+    color: var(--ink);
+}
+input:focus-visible + label {
+    outline: 2px solid var(--signal);
+    outline-offset: -4px;
+}
+.panels {
+    background: var(--raised);
+    border: 1px solid var(--rule);
+    display: grid;
+    margin-top: -1px;
+}
+.panel {
+    align-content: start;
+    display: grid;
+    gap: 0.75rem;
+    grid-area: 1 / 1;
+    padding: 1.25rem;
+    visibility: hidden;
+}
+.tabs:has(#on-powershell:checked) [data-system="powershell"],
+.tabs:has(#on-cmd:checked) [data-system="cmd"],
+.tabs:has(#on-unix:checked) [data-system="unix"] {
+    visibility: visible;
+}
+.then {
+    align-items: center;
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: auto minmax(0, 1fr);
+    margin-top: 1rem;
+}
+.tabs {
+    grid-row: span 2;
+}
+.once {
+    align-content: start;
+    display: grid;
+    gap: 0.75rem;
+}
+.once h3,
+.orders h3 {
+    font-size: 1.375rem;
+    font-stretch: 85%;
+}
+.once > p:last-child {
+    margin-top: 0.5rem;
+}
+
+/* One session */
+.steps h2 {
+    margin-bottom: clamp(2rem, 4vw, 3.5rem);
+    max-width: 14em;
+}
+.steps li .wrap {
+    display: grid;
+    gap: 0.75rem 3rem;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    padding-block: 1.75rem;
+    position: relative;
+}
+.steps li .wrap::before {
+    background: var(--rule);
+    content: "";
+    height: 1px;
+    inset: 0 var(--edge) auto;
+    position: absolute;
+}
+.steps h3 {
+    font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+    line-height: 1.05;
+}
+.steps li p {
+    max-width: 38rem;
+}
+.steps .window {
+    background: var(--signal);
+    color: var(--black);
+}
+.steps .window .wrap {
+    padding-block: clamp(2.5rem, 5vw, 4rem);
+}
+.steps .window .wrap::before,
+.steps .window + li .wrap::before {
+    display: none;
+}
+.window h3 {
+    font-size: clamp(2.5rem, 5vw, 4.25rem);
+}
+.window p:not(.ruler) {
+    align-self: end;
+    font-size: 1.1875rem;
+    font-weight: 500;
+}
+.steps .ruler {
+    align-items: baseline;
+    display: grid;
+    font: 500 1rem / 1.3 var(--mono);
+    gap: 0.75rem;
+    grid-column: 1 / -1;
+    grid-template-columns: auto 1fr;
+    margin-top: 1rem;
+    max-width: none;
+}
+.ruler b {
+    font-size: 1.5rem;
+}
+.ruler .ticks {
+    align-items: end;
+    gap: 0;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(30, 1fr);
+}
+.ruler .ticks i {
+    background: linear-gradient(var(--black) 0 0) left / 2px 100% no-repeat;
+    border-bottom: 2px solid;
+    height: 1rem;
+}
+.ruler .ticks i:nth-child(5n + 1) {
+    height: 2rem;
+}
+
+/* What can be sent */
+.send {
+    padding-block: var(--part);
+}
+.send > .say {
+    column-gap: 3rem;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+}
+.send > .say p {
+    align-self: end;
+}
+.orders {
+    display: grid;
+    gap: 3rem 4rem;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    margin-top: clamp(2.5rem, 5vw, 4rem);
+}
+.orders dl {
+    margin-top: 0.875rem;
+}
+.orders dl > div {
+    border-top: 1px solid var(--rule);
+    display: grid;
+    gap: 0.25rem 1.5rem;
+    grid-template-columns: 11.5rem minmax(0, 1fr);
+    padding-block: 0.875rem;
+}
+.orders dt {
+    color: var(--signal);
+}
+
+/* The record on paper */
+.paper {
+    background: var(--paper);
+    color: var(--black);
+    scrollbar-color: var(--black) var(--paper);
+}
+.paper a:hover {
+    color: inherit;
+    text-decoration-thickness: 4px;
+}
+.paper a {
+    text-decoration-color: currentColor;
+}
+.paper ::selection {
+    background: var(--black);
+    color: var(--paper);
+}
+.sheet {
+    display: grid;
+    gap: 3.5rem 4rem;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    padding-block: var(--part);
+    position: relative;
+}
+.cross {
+    fill: none;
+    height: 1.5rem;
+    left: var(--edge);
+    position: absolute;
+    stroke: var(--black);
+    top: 1.5rem;
+    width: 1.5rem;
+}
+.cross:nth-of-type(2n) {
+    left: auto;
+    right: var(--edge);
+}
+.cross:nth-of-type(n + 3) {
+    bottom: 1.5rem;
+    top: auto;
+}
+.readers {
+    margin-top: 1rem;
+}
+.readers legend {
+    font-weight: 700;
+    margin-bottom: 0.5rem;
+    padding: 0;
+}
+.readers span {
+    display: block;
+}
+.readers label {
+    align-items: center;
+    border-top: 1px solid var(--black);
+    cursor: pointer;
+    display: flex;
+    gap: 0.75rem;
+    padding-block: 0.75rem;
+}
+.readers span:last-child label {
+    border-bottom: 1px solid var(--black);
+}
+.readers label::before {
+    border: 2px solid var(--black);
+    content: "";
+    flex: none;
+    height: 1.125rem;
+    width: 1.125rem;
+}
+.readers label:hover::before {
+    background: #b4b9b5;
+}
+.readers :checked + label {
+    font-weight: 700;
+}
+.readers :checked + label::before {
+    background: var(--black);
+}
+.paper :focus-visible,
+.paper input:focus-visible + label {
+    outline-color: var(--black);
+}
+.notes {
+    display: grid;
+}
+.notes p {
+    grid-area: 1 / 1;
+    visibility: hidden;
+}
+.sheet:has(#read-two:checked) [data-reader="two"],
+.sheet:has(#read-server:checked) [data-reader="server"],
+.sheet:has(#read-finder:checked) [data-reader="finder"] {
+    visibility: visible;
+}
+.record {
+    align-self: start;
+    font: 400 1.0625rem / 1.6 var(--mono);
+}
+.record > div {
+    border-top: 1px solid var(--black);
+    display: grid;
+    gap: 0.25rem 1.5rem;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    padding-block: 0.9375rem;
+}
+.record > div:last-child {
+    border-bottom: 1px solid var(--black);
+}
+.record dt {
+    color: var(--paper-quiet);
+    font-size: 0.9375rem;
+}
+.value {
+    display: block;
+    position: relative;
+}
+.value + .value {
+    margin-top: 0.125rem;
+}
+/* The ink runs line by line over whatever the reader cannot see. */
+.value > span {
+    background: linear-gradient(var(--black) 0 0) 0 50% / 0 84% no-repeat;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    transition: background-size 0.45s var(--out);
+}
+.value > span > span {
+    transition: visibility 0s 0.15s;
+}
+.value em {
+    clip-path: inset(50%);
+    display: none;
+    position: absolute;
+}
+.sheet:has(#read-two:checked) .record > :not([data-for~="two"]) .value,
+.sheet:has(#read-server:checked) .record > :not([data-for~="server"]) .value,
+.sheet:has(#read-finder:checked) .record > :not([data-for~="finder"]) .value {
+    & > span {
+        background-size: 100% 84%;
+    }
+    & > span > span {
+        visibility: hidden;
+    }
+    & em {
+        display: block;
+    }
+}
+.keys {
+    border-top: 4px solid var(--black);
+    display: grid;
+    gap: 2rem 4rem;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    padding-top: 1.75rem;
+}
+.keys > * {
+    grid-column: 1;
+}
+.keys dl {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+}
+.keys {
+    grid-template-rows: auto auto 1fr;
+}
+.keys h2 {
+    font-size: clamp(2rem, 3.4vw, 2.75rem);
+}
+.keys dl > div + div {
+    margin-top: 1.5rem;
+}
+.keys dt {
+    font-size: 1.75rem;
+    line-height: 1.15;
+}
+.keys dd {
+    max-width: 38rem;
+}
+
+/* Limits */
+.limits {
+    display: grid;
+    gap: clamp(2rem, 4vw, 3.5rem);
+    padding-block: var(--part);
+}
+.limits > .say {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 2.5rem;
+}
+.stamp {
+    border: 3px solid;
+    color: var(--signal);
+    font: 700 1.0625rem / 1 var(--mono);
+    padding: 0.625rem 0.75rem;
+    rotate: -4deg;
+}
+.limit-list {
+    display: grid;
+    gap: 2.25rem 4rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.limit-list li {
+    border-top: 1px solid var(--rule);
+    padding-top: 1rem;
+}
+.limit-list h3 {
+    font-size: 1.75rem;
+    line-height: 1.1;
+}
+.limit-list h3 code {
+    font-size: 0.82em;
+}
+.limit-list p {
+    color: var(--quiet);
+    margin-top: 0.5rem;
+    max-width: 38rem;
+}
+.limits .limit-list li:first-child {
+    display: grid;
+    gap: 1rem 4rem;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+}
+.limits .limit-list li:first-child h3 {
+    font-size: clamp(2.25rem, 4vw, 3.25rem);
+}
+.limits .limit-list li:first-child p {
+    color: var(--ink);
+    font-size: 1.1875rem;
+}
+
+/* The close */
+.close {
+    background: var(--signal);
+    color: var(--black);
+}
+.close .wrap {
+    align-items: end;
+    display: grid;
+    gap: 1.75rem 4rem;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    padding-block: clamp(3.5rem, 7vw, 6rem);
+}
+.close h2 {
+    font-size: clamp(2.75rem, 6.6vw, 5.5rem);
+    line-height: 0.95;
+}
+.close .go {
+    margin-top: 1.25rem;
+}
+.close a {
+    text-decoration-color: currentColor;
+}
+.close a:hover {
+    color: inherit;
+    text-decoration-thickness: 4px;
+}
+.close .button {
+    background: var(--black);
+    color: var(--ink);
+}
+.close .button:hover {
+    background: #34383a;
+    color: var(--ink);
+}
+.close :focus-visible {
+    outline-color: var(--black);
+}
+
+/* Reading pages */
+.reading {
+    display: grid;
+    gap: 0 4rem;
+    grid-template-columns: 17rem minmax(0, 1fr);
+    padding-block: clamp(1rem, 2.4vw, 2rem) var(--part);
+}
+.reading > header {
+    align-items: end;
+    border-bottom: 4px solid var(--signal);
+    display: grid;
+    gap: 1rem 4rem;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    margin-bottom: 2.5rem;
+    padding-bottom: 1.75rem;
+}
+.reading h1 {
+    font-size: clamp(3.1rem, 7.4vw, 4.75rem);
+}
+.reading > header p {
+    font-size: 1.1875rem;
+    max-width: 44rem;
+}
+.contents {
+    align-self: start;
+    font-size: 0.9375rem;
+    line-height: 1.35;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    position: sticky;
+    scrollbar-width: thin;
+    top: 1rem;
+}
+.contents summary {
+    cursor: pointer;
+    font-weight: 700;
+    padding-block: 0.5rem;
+}
+.contents a {
+    display: block;
+    padding-block: 0.375rem;
+    text-decoration-color: transparent;
+}
+.contents a:hover {
+    text-decoration-color: var(--signal);
+}
+.contents li li a {
+    color: var(--quiet);
+    padding-left: 1rem;
+}
+.contents li li a:hover {
+    color: var(--signal);
+}
+.contents ul ul {
+    margin-bottom: 0.5rem;
+}
+/* The numbers let two people on a call point at the same entry. */
+.contents > details,
+.column {
+    counter-reset: part;
+}
+.contents details > :is(ul, ol) > li {
+    counter-increment: part;
+    counter-reset: entry;
+}
+.contents li li {
+    counter-increment: entry;
+}
+.contents li > a {
+    display: grid;
+    grid-template-columns: 2.25rem 1fr;
+}
+.contents li > a::before,
+.column h2::before,
+.entry h3::before {
+    content: counter(part);
+    font: 400 0.875rem / 1.4 var(--mono);
+    letter-spacing: 0;
+}
+.contents li li > a::before,
+.entry h3::before {
+    content: counter(part) "." counter(entry);
+}
+.column {
+    background: var(--paper);
+    color: var(--black);
+    --rule: #a9aeab;
+    padding: 5rem 6.5rem;
+    position: relative;
+}
+.column > section {
+    counter-increment: part;
+    counter-reset: entry;
+}
+.column h2,
+.entry h3 {
+    position: relative;
+}
+.column h2::before,
+.entry h3::before {
+    color: var(--paper-quiet);
+    left: -4rem;
+    position: absolute;
+    top: 0.35em;
+}
+.column h2::before {
+    top: 1.1em;
+}
+.column .cross {
+    left: 1.5rem;
+}
+.column .cross:nth-of-type(2n) {
+    left: auto;
+    right: 1.5rem;
+}
+.column a {
+    text-decoration-color: currentColor;
+}
+.column a:hover {
+    color: inherit;
+    text-decoration-thickness: 4px;
+}
+.column .command {
+    --rule: #3a3e41;
+    border: 0;
+}
+.column .button:hover {
+    background: var(--black);
+    color: var(--ink);
+}
+.column :focus-visible {
+    outline-color: var(--black);
+}
+.column > section + section {
+    margin-top: clamp(3rem, 6vw, 4.5rem);
+}
+.column h2 {
+    font-size: clamp(2rem, 3.6vw, 2.75rem);
+    margin-bottom: 1.125rem;
+}
+.column section > p + p,
+.column section > p + .command {
+    margin-top: 1rem;
+}
+.column p {
+    max-width: 38rem;
+}
+.column .go {
+    margin-top: 1.5rem;
+}
+.checks {
+    margin-top: 1.5rem;
+}
+.checks > div {
+    border-top: 1px solid var(--rule);
+    display: grid;
+    gap: 0.125rem 1.5rem;
+    grid-template-columns: 9rem minmax(0, 1fr);
+    padding-block: 0.75rem;
+}
+.checks dt {
+    font-weight: 700;
+}
+.entry {
+    border-top: 1px solid var(--rule);
+    counter-increment: entry;
+    padding-block: 1.5rem 2rem;
+}
+.entry h3 {
+    font-size: 1.375rem;
+    font-stretch: 85%;
+    font-weight: 700;
+}
+.entry:target {
+    box-shadow: inset 0 3px var(--black);
+}
+.says {
+    margin-top: 0.5rem;
+}
+.says samp {
+    background: var(--black);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    color: var(--paper);
+    font-size: 0.9375rem;
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+    padding: 0.125rem 0.5rem;
+}
+.entry dl {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+.entry dl > div {
+    display: grid;
+    gap: 0.125rem 1.5rem;
+    grid-template-columns: 5rem minmax(0, 1fr);
+}
+.entry dt {
+    font-weight: 700;
+}
+.entry .command {
+    margin-top: 0.75rem;
+}
+.sight {
+    border: 1px solid var(--black);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-block: 1.75rem;
+}
+.sight > div {
+    padding: 1.25rem 1.375rem 1.5rem;
+}
+.sight .blind {
+    background: var(--black);
+    color: var(--paper);
+}
+.sight h3 {
+    font-size: 1.375rem;
+    font-stretch: 85%;
+    margin-bottom: 0.5rem;
+}
+.sight li {
+    padding-block: 0.25rem;
+}
+.reading .limit-list {
+    gap: 1.5rem;
+    grid-template-columns: 1fr;
+}
+.reading .limit-list h3 {
+    font-size: 1.375rem;
+    font-stretch: 85%;
+}
+.reading .limit-list p {
+    color: inherit;
+}
+.diagram {
+    margin-top: 1.75rem;
+}
+.diagram svg {
+    --rule: #3a3e41;
+    background: #000;
+    display: block;
+    height: auto;
+    max-width: 38rem;
+    padding: 0.75rem 0.25rem;
+    width: 100%;
+}
+.diagram text {
+    fill: var(--ink);
+    font: 400 11.5px var(--mono);
+    text-anchor: middle;
+}
+.diagram path {
+    fill: none;
+    stroke: var(--quiet);
+    stroke-width: 1.25;
+}
+.diagram .life {
+    stroke: var(--rule);
+}
+.diagram .party {
+    fill: var(--signal);
+    stroke: none;
+}
+.diagram .name {
+    fill: var(--black);
+    font:
+        700 14px Archivo,
+        sans-serif;
+}
+.diagram .third-name {
+    fill: var(--ink);
+}
+.diagram .window {
+    fill: var(--signal);
+    stroke: none;
+}
+.diagram .start {
+    fill: var(--signal);
+    text-anchor: start;
+}
+.diagram .quiet {
+    fill: var(--quiet);
+}
+.diagram .cut {
+    stroke: var(--ink);
+    stroke-width: 2;
+}
+.diagram .direct .arrow {
+    stroke: var(--signal);
+    stroke-width: 1.75;
+}
+.diagram .gap {
+    stroke: #000;
+    stroke-width: 6;
+}
+.diagram .struck {
+    fill: var(--ink);
+    stroke: none;
+}
+.lost {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+.lost main {
+    flex: 1;
+}
+.lost > .wrap {
+    width: 100%;
+}
+.missing {
+    display: grid;
+    gap: 1.5rem;
+    min-height: 62vh;
+    align-content: center;
+}
+
+@media (max-width: 75rem) {
+    .screens {
+        gap: 1rem 0;
+        grid-template-columns: minmax(0, 1fr) 14rem;
+    }
+    .screen.b {
+        display: none;
+    }
+}
+@media (max-width: 60rem) {
+    .hero,
+    .install,
+    .steps li .wrap,
+    .send > .say,
+    .orders,
+    .sheet,
+    .close .wrap,
+    .reading,
+    .reading > header {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .pitch {
+        max-width: 38rem;
+    }
+    .install > .say {
+        grid-row: auto;
+    }
+    .keys dl,
+    .keys > * {
+        grid-column: 1;
+        grid-row: auto;
+    }
+    .contents {
+        border-bottom: 1px solid var(--rule);
+        font-size: 1rem;
+        margin-bottom: 2.5rem;
+        max-height: none;
+        padding-bottom: 0.5rem;
+        position: static;
+    }
+}
+@media (max-width: 80rem) {
+    .column {
+        padding-inline: 5rem 2.5rem;
+    }
+    .column h2::before,
+    .entry h3::before {
+        left: -3.5rem;
+    }
+}
+@media (max-width: 60rem) {
+    .banner span {
+        display: none;
+    }
+    .panel {
+        display: none;
+        visibility: visible;
+    }
+    .tabs:has(#on-powershell:checked) [data-system="powershell"],
+    .tabs:has(#on-cmd:checked) [data-system="cmd"],
+    .tabs:has(#on-unix:checked) [data-system="unix"] {
+        display: grid;
+    }
+}
+@media (max-width: 44rem) {
+    .column {
+        margin-inline: calc(-1 * var(--edge));
+        padding: 4rem var(--edge);
+    }
+    .column h2::before,
+    .entry h3::before {
+        margin-right: 0.625rem;
+        position: static;
+        vertical-align: 0.15em;
+    }
+    .column .cross {
+        left: var(--edge);
+    }
+    .column .cross:nth-of-type(2n) {
+        right: var(--edge);
+    }
+    .top nav {
+        border-top: 1px solid var(--rule);
+        gap: 0 1.5rem;
+        order: 3;
+        width: 100%;
+    }
+    .top {
+        padding-bottom: 0;
+    }
+    .screens {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .tty {
+        font-size: 0.8125rem;
+        height: 26rem;
+        padding: 0.75rem;
+    }
+    .words ol {
+        gap: 0.5rem 0.375rem;
+    }
+    .wire > p {
+        padding-inline: 0;
+    }
+    .wire dl {
+        height: auto;
+        padding-inline: 0;
+    }
+    .wire dl > div {
+        gap: 0 1rem;
+        grid-template-columns: 9rem minmax(0, 1fr);
+        padding-block: 0.5rem;
+    }
+    .limit-list,
+    .limits .limit-list li:first-child {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .tabs label {
+        padding-inline: 0.75rem;
+    }
+    .panel {
+        padding: 0.875rem;
+    }
+}
+@media (max-width: 30rem) {
+    .record > div,
+    .orders dl > div,
+    .checks > div,
+    .entry dl > div,
+    .sight {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .command pre {
+        font-size: 0.875rem;
+    }
+    .command button {
+        min-width: 5.5rem;
+    }
+}
+@media (max-width: 23rem) {
+    .tty {
+        height: 28.5rem;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        scroll-behavior: auto;
+    }
+    .stamped span {
+        animation: none;
+    }
+    .value > span,
+    .value > span > span {
+        transition: none;
+    }
+}
