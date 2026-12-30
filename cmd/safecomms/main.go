@@ -14,10 +14,12 @@ import (
 	"github.com/muesli/termenv"
 	"golang.org/x/term"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/media"
 	"github.com/azvyae/safecomms/internal/session"
 	"github.com/azvyae/safecomms/internal/tui"
 	"github.com/azvyae/safecomms/internal/update"
+	"github.com/azvyae/safecomms/internal/words"
 )
 
 var version = "dev" // set by the release build
@@ -26,29 +28,6 @@ const (
 	defaultServer = "https://safecomms.azvya.dev"
 	defaultSTUN   = "stun.cloudflare.com:3478"
 )
-
-const usage = `SafeComms: a direct, encrypted chat for two people who know the same 16 words.
-
-  safecomms                 open the chat
-  safecomms doctor          check this computer and network
-  safecomms update          install the newest version now
-  safecomms version         show the version
-  safecomms help            show this text
-
-Options
-  --server <url>            another rendezvous server (or SAFECOMMS_SERVER)
-  --stun <host:port>        another STUN server, may be repeated
-  --no-preview              do not draw received pictures in the terminal
-  --ascii                   use plain ASCII characters only
-  --plain                   line by line, without the full screen
-                            ("safecomms --plain new" prints 16 new words)
-  --lanes <0..4>            extra connections that make files faster (4)
-  --no-update               do not look for a newer version at the start
-                            (or SAFECOMMS_NO_UPDATE=1)
-  --show-address            let doctor print the whole public address
-
-In the chat
-  `
 
 type config struct {
 	server    string
@@ -59,6 +38,7 @@ type config struct {
 	showAddr  bool
 	lanes     int
 	noUpdate  bool
+	lang      *lang.Language
 	loopback  bool            // tests
 	updater   *update.Updater // nil means no update check
 	args      []string
@@ -72,9 +52,28 @@ func (l *list) Set(s string) error {
 	return nil
 }
 
+var errLang = errors.New("lang")
+
+// flagError says an error of package flag, which has only text, in language l.
+func flagError(l *lang.Language, err error) error {
+	text := err.Error()
+	if errors.Is(err, flag.ErrHelp) {
+		return err
+	}
+	if strings.HasSuffix(text, ": "+errLang.Error()) {
+		return errors.New(l.FlagLang)
+	}
+	for _, f := range [][2]string{{lang.English.FlagUnknown, l.FlagUnknown}, {lang.English.FlagEmpty, l.FlagEmpty}} {
+		if name, ok := strings.CutPrefix(text, strings.TrimSuffix(f[0], "%s")); ok {
+			return fmt.Errorf(f[1], name)
+		}
+	}
+	return err
+}
+
 // parse reads options and words in any order.
 func parse(args []string, env func(string) string) (config, error) {
-	c := config{server: env("SAFECOMMS_SERVER"), noUpdate: env("SAFECOMMS_NO_UPDATE") == "1"}
+	c := config{lang: lang.Default(env), server: env("SAFECOMMS_SERVER"), noUpdate: env("SAFECOMMS_NO_UPDATE") == "1"}
 	if c.server == "" {
 		c.server = defaultServer
 	}
@@ -87,12 +86,20 @@ func parse(args []string, env func(string) string) (config, error) {
 	fs.BoolVar(&c.ascii, "ascii", false, "")
 	fs.BoolVar(&c.plain, "plain", false, "")
 	fs.IntVar(&c.lanes, "lanes", session.MaxLanes, "")
+	fs.Func("lang", "", func(s string) error {
+		l := lang.ByCode(s)
+		if l == nil {
+			return errLang
+		}
+		c.lang = l
+		return nil
+	})
 	fs.BoolVar(&c.noUpdate, "no-update", c.noUpdate, "")
 	fs.BoolVar(&c.showAddr, "show-address", false, "")
 	showVersion := fs.Bool("version", false, "")
 	for {
 		if err := fs.Parse(args); err != nil {
-			return c, err
+			return c, flagError(c.lang, err)
 		}
 		if fs.NArg() == 0 {
 			break
@@ -101,7 +108,7 @@ func parse(args []string, env func(string) string) (config, error) {
 		args = fs.Args()[1:]
 	}
 	if c.lanes < 0 || c.lanes > session.MaxLanes {
-		return c, fmt.Errorf("--lanes takes a number from 0 to %d", session.MaxLanes)
+		return c, fmt.Errorf(c.lang.FlagLanes, session.MaxLanes)
 	}
 	if *showVersion {
 		c.args = []string{"version"}
@@ -122,10 +129,11 @@ func main() { os.Exit(run()) }
 func run() int {
 	noCoreDumps()
 	c, err := parse(os.Args[1:], os.Getenv)
+	l := c.lang
 	if errors.Is(err, flag.ErrHelp) {
 		c.args = []string{"help"}
 	} else if err != nil {
-		fmt.Fprintf(os.Stderr, "%v. See: safecomms help\n", err)
+		fmt.Fprintf(os.Stderr, l.SeeHelp+"\n", err)
 		return 2
 	}
 	updater, updaterErr := update.New()
@@ -141,38 +149,38 @@ func run() int {
 		fmt.Println("safecomms", version)
 		return 0
 	case command == "help":
-		fmt.Print(usage + strings.Join(tui.Help, "\n  ") + "\n")
+		fmt.Println(l.Usage + "\n  " + strings.ReplaceAll(l.Help, "\n", "\n  "))
 		return 0
 	case command == "doctor":
 		return doctor(os.Stdout, c)
 	case command == "update":
 		if updaterErr != nil {
-			fmt.Fprintln(os.Stderr, "This program cannot find its own file:", updaterErr)
+			fmt.Fprintf(os.Stderr, l.NoOwnFile+"\n", l.Error(updaterErr))
 			return 1
 		}
-		return updateNow(os.Stdout, updater)
+		return updateNow(os.Stdout, l, updater)
 	case c.plain && command == "new":
-		return plainNew(os.Stdout)
+		return plainNew(os.Stdout, l)
 	case command != "":
 		// The arguments may be the 16 words, so they are not repeated here.
-		fmt.Fprintln(os.Stderr, "That is not a command. The 16 words are never given on the command line: start safecomms and type them there. See: safecomms help")
+		fmt.Fprintln(os.Stderr, l.NotCommand)
 		return 2
 	case c.plain:
-		if code, stop := updateFirst(os.Stderr, c.updater); stop {
+		if code, stop := updateFirst(os.Stderr, l, c.updater); stop {
 			return code
 		}
 		return plain(os.Stdin, os.Stdout, c, os.Getenv("SAFECOMMS_PASSPHRASE"))
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) || !consoleReady() {
-		fmt.Fprintln(os.Stderr, "This is not a terminal that can show the full screen. Use another terminal, or: safecomms --plain")
+		fmt.Fprintln(os.Stderr, l.NoTerminal)
 		return 1
 	}
-	if code, stop := updateFirst(os.Stderr, c.updater); stop {
+	if code, stop := updateFirst(os.Stderr, l, c.updater); stop {
 		return code
 	}
 	err = tui.Run(tui.Options{
-		Open: func(ctx context.Context, phrase string, onStage func(session.Stage, int)) (tui.Chat, error) {
-			s, err := session.Open(ctx, phrase, session.Options{Server: c.server, STUN: c.stun, Lanes: c.lanes, OnStage: onStage})
+		Open: func(ctx context.Context, phrase string, list words.List, onStage func(session.Stage, int)) (tui.Chat, error) {
+			s, err := session.Open(ctx, phrase, session.Options{List: list, Server: c.server, STUN: c.stun, Lanes: c.lanes, OnStage: onStage})
 			if err != nil {
 				return nil, err
 			}
@@ -183,9 +191,10 @@ func run() int {
 		ASCII:     c.ascii || !utf8Terminal(runtime.GOOS, os.Getenv),
 		Profile:   termenv.NewOutput(os.Stdout).EnvColorProfile(),
 		Version:   version,
+		Lang:      l,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "The screen could not be shown:", err)
+		fmt.Fprintf(os.Stderr, l.NoScreen+"\n", l.Error(err))
 		return 1
 	}
 	return 0

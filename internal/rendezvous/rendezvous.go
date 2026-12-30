@@ -28,6 +28,35 @@ var (
 	ErrServer   = errors.New("the rendezvous server cannot be reached")
 )
 
+// What is wrong with the server: ServerError.Why, besides errors of the network.
+var (
+	ErrBroke   = errors.New("the connection to it broke")
+	ErrStrange = errors.New("something else answered at this address")
+)
+
+// ErrBigFrame is an offer or answer over the limit of the server.
+var ErrBigFrame = errors.New("the connection offer is too big to send")
+
+// ServerError is ErrServer with the reason.
+type ServerError struct{ Why error }
+
+func (e *ServerError) Error() string { return ErrServer.Error() + ": " + e.Why.Error() }
+
+// Unwrap gives only ErrServer: a time limit in Why is not one of the caller.
+func (e *ServerError) Unwrap() error { return ErrServer }
+
+// StatusError is an HTTP answer that is not 200.
+type StatusError struct{ Status string }
+
+func (e *StatusError) Error() string { return "it answered " + e.Status }
+
+// AddressError is a server address that cannot be used.
+type AddressError struct{ Address string }
+
+func (e *AddressError) Error() string {
+	return fmt.Sprintf("the server address %q must start with https:// or http://", e.Address)
+}
+
 var closeErrors = map[websocket.StatusCode]error{
 	4408: ErrTimeout, 4409: ErrFull, 4410: ErrLeft, 4000: ErrDone, 4400: ErrProtocol,
 }
@@ -46,7 +75,7 @@ func Day(ctx context.Context, base string) (string, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrServer, err)
+		return "", &ServerError{err}
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -54,13 +83,13 @@ func Day(ctx context.Context, base string) (string, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%w: it answered %s", ErrServer, res.Status)
+		return "", &ServerError{&StatusError{res.Status}}
 	}
 	var body struct {
 		Day string `json:"day"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&body); err != nil || !dayForm.MatchString(body.Day) {
-		return "", fmt.Errorf("%w: something else answered at this address", ErrServer)
+		return "", &ServerError{ErrStrange}
 	}
 	return body.Day, nil
 }
@@ -71,13 +100,13 @@ func unreachable(err error) error {
 	if errors.As(err, &u) {
 		err = u.Err
 	}
-	return fmt.Errorf("%w: %v", ErrServer, err)
+	return &ServerError{err}
 }
 
 func address(base, path string) (string, error) {
 	u, err := url.Parse(strings.TrimRight(base, "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", fmt.Errorf("the server address %q must start with https:// or http://", base)
+		return "", &AddressError{base}
 	}
 	return u.String() + path, nil
 }
@@ -127,7 +156,7 @@ func (c *Conn) read(ctx context.Context) {
 		if err != nil {
 			c.err = closeErrors[websocket.CloseStatus(err)]
 			if c.err == nil {
-				c.err = fmt.Errorf("%w: the connection to it broke", ErrServer)
+				c.err = &ServerError{ErrBroke}
 			}
 			return
 		}
@@ -205,14 +234,14 @@ func (c *Conn) Recv(ctx context.Context) ([]byte, error) {
 // Send passes one frame to the other side.
 func (c *Conn) Send(ctx context.Context, frame []byte) error {
 	if len(frame) > maxFrame {
-		return errors.New("the connection offer is too big to send")
+		return ErrBigFrame
 	}
 	if err := c.ws.Write(ctx, websocket.MessageBinary, frame); err != nil {
 		select {
 		case <-c.gone:
 			return c.err
 		default:
-			return fmt.Errorf("%w: the connection to it broke", ErrServer)
+			return &ServerError{ErrBroke}
 		}
 	}
 	return nil

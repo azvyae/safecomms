@@ -2,7 +2,7 @@
 // Commands and exact error messages are not here: they live in releases.ts and help.ts and are never translated.
 // The two languages must keep the same keys and list lengths; the tests check it.
 
-/** The words on the page's banners and in the drawn program. The program speaks English, so these are the same in both languages. */
+/** The words on the page's banners and in the drawn program. The drawn program runs in English, so these are the same in both languages. */
 export const FIXED = {
     banner: "SAFECOMMS // TWO PARTIES ONLY // NO RECORD",
     file: "FILE SC",
@@ -106,6 +106,7 @@ const id = {
     },
     session: {
         title: "Satu sesi, dari awal sampai hilang",
+        language: "Programnya jalan pakai bahasa Indonesia dan Inggris. Pencet `L` di layar awal buat ganti.",
         steps: [
             [
                 "Bikin 16 kata",
@@ -125,7 +126,7 @@ const id = {
             ],
             [
                 "Bakar",
-                "Ketik `/burn` buat nutup sesi di dua sisi barengan. Layar dan scrollback ikut dibersihin pas keluar.",
+                "Ketik `/bakar` buat nutup sesi di dua sisi barengan. Layar dan scrollback ikut dibersihin pas keluar.",
             ],
         ],
         window: "detik buat ketemu",
@@ -135,21 +136,19 @@ const id = {
         lead: "Batas satu file 256 MiB. Foto langsung tampil sebagai pratinjau di terminal, dan link bisa diklik kalau terminal lu mendukung.",
         moving: [
             "File jalan lewat sampai empat koneksi langsung tambahan sekaligus, jadi lebih cepat buat file gede di jaringan lambat atau yang sering kehilangan paket. Chat punya koneksi sendiri, jadi pesan tetap langsung nyampe.",
-            "Ketik `/cancel` plus nomor filenya buat batalin pengiriman yang lagi jalan. Di dua sisi langsung berhenti, obrolannya tetap kebuka.",
+            "Ketik `/batal` plus nomor filenya buat batalin pengiriman yang lagi jalan. Di dua sisi langsung berhenti, obrolannya tetap kebuka.",
         ],
         inside: "Di dalam chat",
         outside: "Dari terminal",
-        chat: [
-            ["/send <path>", "Kirim file."],
-            ["/cancel <n>", "Berhentiin file yang lagi dikirim atau diterima."],
-            [
-                "/open <n>",
-                "Buka link nomor itu, atau tampilkan foto dan videonya di browser langsung dari memori.",
-            ],
-            ["/save <n> [path]", "Simpan file ke disk. Cuma perintah ini yang nulis ke disk dari dalam chat."],
-            ["/burn", "Tutup sesi di dua sisi barengan."],
-            ["/help", "Lihat daftar perintah."],
-        ],
+        chat: {
+            send: "Kirim file.",
+            cancel: "Berhentiin file yang lagi dikirim atau diterima.",
+            open: "Buka link nomor itu, atau tampilkan foto dan videonya di browser langsung dari memori.",
+            save: "Simpan file ke disk. Cuma perintah ini yang nulis ke disk dari dalam chat.",
+            burn: "Tutup sesi di dua sisi barengan.",
+            help: "Lihat daftar perintah.",
+        },
+        names: "Nama Inggrisnya tertulis di bawah tiap perintah. Dua-duanya jalan, mau bahasa layar lu apa pun.",
         shell: [
             ["safecomms", "Mulai."],
             ["safecomms doctor", "Cek apakah komputer dan jaringan lu siap."],
@@ -198,7 +197,7 @@ const id = {
             ["ChaCha20-Poly1305", "Ngenkripsi tiap pesan dan file. Kuncinya maju setiap habis satu pesan."],
             [
                 "Tanpa riwayat",
-                "Nggak ada akun, nomor telepon, file konfigurasi, log, atau telemetri. Yang ditulis ke disk cuma file yang lu simpan pakai `/save`, sama file programnya sendiri pas update.",
+                "Nggak ada akun, nomor telepon, file konfigurasi, log, atau telemetri. Yang ditulis ke disk cuma file yang lu simpan pakai `/simpan`, sama file programnya sendiri pas update.",
             ],
         ],
         more: "Baca rancangan lengkapnya",
@@ -224,8 +223,8 @@ const id = {
                 "Kalau komputer lu udah disusupi, atau ada yang ngintip layar, enkripsi apa pun nggak bakal nolong.",
             ],
             [
-                "Ada satu jejak dari `/open`",
-                "Buka file pakai `/open` ninggalin alamat `127.0.0.1` yang udah mati di riwayat browser lu. Kalau buka link, browser nyatet situsnya kayak biasa.",
+                "Ada satu jejak dari `/buka`",
+                "Buka file pakai `/buka` ninggalin alamat `127.0.0.1` yang udah mati di riwayat browser lu. Kalau buka link, browser nyatet situsnya kayak biasa.",
             ],
         ],
         more: "Buka halaman keamanan",
@@ -258,6 +257,7 @@ const id = {
         groups: {
             install: "Pasang di Windows",
             screen: "Tampilan di Windows",
+            language: "Bahasa",
             connect: "Nyambung ke orangnya",
             files: "Kirim dan terima file",
             updates: "Update",
@@ -314,7 +314,12 @@ const id = {
             preview: {
                 title: "Gambar cuma kelihatan kotak-kotak",
                 cause: "Pratinjau di terminal disusun dari balok warna, jadi detailnya emang terbatas.",
-                fix: "Ketik `/open` sama nomor gambarnya buat lihat di browser. Kalau nggak mau pratinjau sama sekali, matiin pas mulai.",
+                fix: "Ketik `/buka` sama nomor gambarnya buat lihat di browser. Kalau nggak mau pratinjau sama sekali, matiin pas mulai.",
+            },
+            changeLanguage: {
+                title: "Ganti bahasa SafeComms",
+                cause: "SafeComms ngikutin bahasa sistem lu. Pilihannya sengaja nggak disimpan karena memang nggak ada file pengaturan.",
+                fix: "Pencet `L` di layar awal, atau jalanin baris pertama ini. Baris lainnya berlaku selama jendela terminal lu kebuka. Kalau mau bahasa Inggris, ganti `id` jadi `en`.",
             },
             nobody: {
                 title: "Nutup sendiri setelah 30 detik",
@@ -325,6 +330,16 @@ const id = {
                 title: "Kata salah atau ada yang ngutak-atik",
                 cause: "Kunci dari dua sisi nggak cocok, biasanya gara-gara satu kata beda.",
                 fix: "Bikin 16 kata baru dan ulang dari awal.",
+            },
+            oldWords: {
+                title: "16 kata gw ditolak di sisi sana",
+                cause: "Kata bahasa Indonesia butuh versi 0.3.0 ke atas di dua sisi. Versi sebelumnya cuma kenal daftar bahasa Inggris.",
+                fix: "Cek versinya di dua sisi pakai perintah ini. Kalau ada yang masih di bawah 0.3.0, jalanin `safecomms update` di sana. Buat versi 0.1.0, jalanin ulang baris pasangnya.",
+            },
+            mixedWords: {
+                title: "Kata dari dua daftar kecampur",
+                cause: "Semua 16 kata harus dari daftar yang sama, Indonesia atau Inggris.",
+                fix: "Bikin 16 kata baru, terus ketik sama persis di dua sisi. Bahasa layar kalian masing-masing boleh beda.",
             },
             direct: {
                 title: "Nggak ada jalur langsung",
@@ -349,7 +364,7 @@ const id = {
             arriving: {
                 title: "File belum bisa dibuka atau disimpan",
                 cause: "Filenya masih jalan, belum nyampe semua.",
-                fix: "Tunggu sampai statusnya READY, terus jalanin lagi `/open` atau `/save`. Kalau batal, ketik `/cancel` plus nomor filenya.",
+                fix: "Tunggu sampai statusnya READY, terus jalanin lagi `/buka` atau `/simpan`. Kalau batal, ketik `/batal` plus nomor filenya.",
             },
             oldVersion: {
                 title: "Gw pakai 0.1.0 dan nggak update sendiri",
@@ -414,7 +429,7 @@ const id = {
         words: {
             title: "Dari 16 kata jadi kunci",
             body: [
-                "16 kata dipilih acak dari daftar 2048 kata. Hasilnya 176 bit, jauh di luar hitungan buat ditebak satu per satu.",
+                "16 kata dipilih acak dari daftar 2048 kata. Hasilnya 176 bit, jauh di luar hitungan buat ditebak satu per satu. Ada dua daftar, Indonesia dan Inggris, yang sama-sama 2048 kata dan sama kuatnya.",
                 "Argon2id ngolah kata itu di komputer lu dengan memori 64 MiB. Dari situ, HKDF nurunin tiga kunci terpisah buat nama kanal, buat nyegel perkenalan, dan buat dicampur ke kunci sesi.",
                 "Kata-kata itu nggak pernah dikirim ke luar, dan nggak diterima lewat argumen command line.",
             ],
@@ -448,7 +463,7 @@ const id = {
                 keys: "X25519 + ML-KEM-768",
                 seal: "empat kata seal",
                 chat: "pesan dan file",
-                burn: "/burn",
+                burn: "/bakar",
                 window: "30 detik",
                 wiped: "kunci dihapus",
             },
@@ -480,8 +495,8 @@ const id = {
         memory: {
             title: "Memori dan disk",
             body: [
-                "File yang diterima disimpan di memori. `/open` nampilin file itu lewat `127.0.0.1`, alamat lokal yang cuma bisa diakses dari komputer lu sendiri.",
-                "Cuma ada dua hal yang ditulis ke disk. `/save` nyimpan file ke lokasi pilihan lu, dan update ngganti file programnya sendiri. Nggak ada file konfigurasi, log, riwayat, atau telemetri. Layar sama scrollback dibersihin pas keluar.",
+                "File yang diterima disimpan di memori. `/buka` nampilin file itu lewat `127.0.0.1`, alamat lokal yang cuma bisa diakses dari komputer lu sendiri.",
+                "Cuma ada dua hal yang ditulis ke disk. `/simpan` nyimpan file ke lokasi pilihan lu, dan update ngganti file programnya sendiri. Nggak ada file konfigurasi, log, riwayat, atau telemetri. Layar sama scrollback dibersihin pas keluar.",
                 "Teks dari lawan bicara dibersihin dari karakter kontrol sebelum muncul di terminal lu.",
             ],
         },
@@ -599,6 +614,7 @@ const en: typeof id = {
     },
     session: {
         title: "One session, from first word to none",
+        language: "The program runs in English and Indonesian. Press `L` on the home screen to switch.",
         steps: [
             [
                 "Generate 16 words",
@@ -632,14 +648,15 @@ const en: typeof id = {
         ],
         inside: "Inside a chat",
         outside: "From the terminal",
-        chat: [
-            ["/send <path>", "Send a file."],
-            ["/cancel <n>", "Stop a file you are sending or receiving."],
-            ["/open <n>", "Open that link, or view the photo or video in your browser straight from memory."],
-            ["/save <n> [path]", "Save a file to disk. Inside a chat, it is the only command that writes to disk."],
-            ["/burn", "End the session on both sides."],
-            ["/help", "Show the command list."],
-        ],
+        chat: {
+            send: "Send a file.",
+            cancel: "Stop a file you are sending or receiving.",
+            open: "Open that link, or view the photo or video in your browser straight from memory.",
+            save: "Save a file to disk. Inside a chat, it is the only command that writes to disk.",
+            burn: "End the session on both sides.",
+            help: "Show the command list.",
+        },
+        names: "Each command also has an Indonesian name, such as `/kirim` for `/send`. Both sets work in either language.",
         shell: [
             ["safecomms", "Start."],
             ["safecomms doctor", "Check your terminal and network."],
@@ -754,6 +771,7 @@ const en: typeof id = {
         groups: {
             install: "Installing on Windows",
             screen: "Display on Windows",
+            language: "Language",
             connect: "Connecting",
             files: "Sending and receiving files",
             updates: "Updates",
@@ -812,6 +830,11 @@ const en: typeof id = {
                 cause: "Terminal previews are drawn with coloured blocks, so detail is limited.",
                 fix: "Type `/open` and the image number to view it in your browser. Turn previews off at startup if you prefer.",
             },
+            changeLanguage: {
+                title: "Change the language in SafeComms",
+                cause: "SafeComms follows your system language. Your choice is left unsaved on purpose, because SafeComms keeps no settings file.",
+                fix: "Press `L` on the home screen, or start it with the first line here. The other lines last for the life of that terminal window. For English, replace `id` with `en`.",
+            },
             nobody: {
                 title: "Closed by itself after 30 seconds",
                 cause: "The other person did not press Enter within the same 30 seconds, or a differing word placed them in another channel.",
@@ -821,6 +844,16 @@ const en: typeof id = {
                 title: "Wrong words or tampering",
                 cause: "The keys on the two sides do not match, usually from a single word mismatch.",
                 fix: "Generate 16 new words and start again.",
+            },
+            oldWords: {
+                title: "My words are rejected on the other side",
+                cause: "Indonesian words need 0.3.0 or newer on both sides. Earlier versions only know the English list.",
+                fix: "Check the version on both sides with this command. If either is below 0.3.0, run `safecomms update` there. On 0.1.0, run the install line once more.",
+            },
+            mixedWords: {
+                title: "Words from two lists are mixed",
+                cause: "All 16 words have to come from one list, either English or Indonesian.",
+                fix: "Generate 16 new words, then type the exact same set on both sides. Your screens can be in different languages.",
             },
             direct: {
                 title: "No direct path",
@@ -910,7 +943,7 @@ const en: typeof id = {
         words: {
             title: "From 16 words to keys",
             body: [
-                "The 16 words are drawn at random from a list of 2048. That produces 176 bits, far too large to guess one by one.",
+                "The 16 words are drawn at random from a list of 2048. That produces 176 bits, far too large to guess one by one. The two lists, English and Indonesian, each hold 2048 words and have the same strength.",
                 "Argon2id processes the words locally using 64 MiB of memory. From that output, HKDF derives three separate keys. One names the channel, one seals the introduction and one is mixed into the session keys.",
                 "The words are never transmitted and never accepted as command line arguments.",
             ],

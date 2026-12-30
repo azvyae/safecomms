@@ -28,6 +28,31 @@ const (
 	maxBinary = 100 << 20
 )
 
+// Why a check or an update failed, besides errors of the network.
+var (
+	ErrNoVersion   = errors.New("the releases page gave no version")
+	ErrNoAnswer    = errors.New("no answer in time")
+	ErrNotVersion  = errors.New("that is not a version")
+	ErrTooBig      = errors.New("the download is too big")
+	ErrWrite       = errors.New("the new file could not be written")
+	ErrExecutable  = errors.New("the new file could not be made executable")
+	ErrChecksum    = errors.New("the checksum does not match")
+	ErrNoChecksum  = errors.New("the release has no checksum for this computer")
+	ErrRedirects   = errors.New("too many redirects")
+	ErrLeavesHTTPS = errors.New("the download leaves HTTPS")
+	ErrReplace     = errors.New("the program file could not be replaced")
+)
+
+// StatusError is an HTTP answer that is not 200.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("the server answered %d", e.Code) }
+
+// FolderError is the folder of the program when nothing can be written there.
+type FolderError struct{ Path string }
+
+func (e *FolderError) Error() string { return e.Path + " cannot be written" }
+
 // Updater knows where releases come from and which file to replace.
 type Updater struct {
 	base         string // address of the releases page
@@ -113,7 +138,7 @@ func (u *Updater) Check(ctx context.Context, current string) (latest string, isN
 	res.Body.Close()
 	_, tag, ok := strings.Cut(res.Header.Get("Location"), "/tag/v")
 	if _, good := parse("v" + tag); !ok || !good {
-		return "", false, errors.New("the releases page gave no version")
+		return "", false, ErrNoVersion
 	}
 	return tag, newer(tag, current), nil
 }
@@ -121,7 +146,7 @@ func (u *Updater) Check(ctx context.Context, current string) (latest string, isN
 // plainError leaves out the address that net/http puts in front.
 func plainError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errors.New("no answer in time")
+		return ErrNoAnswer
 	}
 	var u *url.Error
 	if errors.As(err, &u) {
@@ -135,14 +160,14 @@ func plainError(err error) error {
 // fails the old file stays.
 func (u *Updater) Apply(ctx context.Context, latest string, progress func(done, total int64)) (err error) {
 	if !Released(latest) {
-		return errors.New("that is not a version")
+		return ErrNotVersion
 	}
 	ctx, cancel := context.WithTimeout(ctx, u.loadLimit)
 	defer cancel()
 	// The new file is made first: a folder that cannot be written shows before the download.
 	f, err := os.CreateTemp(filepath.Dir(u.path), ".safecomms-*.new")
 	if err != nil {
-		return fmt.Errorf("%s cannot be written", filepath.Dir(u.path))
+		return &FolderError{filepath.Dir(u.path)}
 	}
 	temp := f.Name()
 	defer func() {
@@ -173,11 +198,11 @@ func (u *Updater) Apply(ctx context.Context, latest string, progress func(done, 
 	for {
 		n, rerr := res.Body.Read(buf)
 		if done += int64(n); done > maxBinary {
-			return errors.New("the download is too big")
+			return ErrTooBig
 		}
 		h.Write(buf[:n])
 		if _, err := f.Write(buf[:n]); err != nil {
-			return errors.New("the new file could not be written")
+			return ErrWrite
 		}
 		if progress != nil && n > 0 {
 			progress(done, total)
@@ -190,13 +215,13 @@ func (u *Updater) Apply(ctx context.Context, latest string, progress func(done, 
 		}
 	}
 	if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
-		return errors.New("the checksum does not match")
+		return ErrChecksum
 	}
 	if f.Chmod(0o755) != nil && u.goos != "windows" {
-		return errors.New("the new file could not be made executable")
+		return ErrExecutable
 	}
 	if f.Sync() != nil || f.Close() != nil {
-		return errors.New("the new file could not be written")
+		return ErrWrite
 	}
 	return u.replace(temp)
 }
@@ -218,7 +243,7 @@ func (u *Updater) checksum(ctx context.Context, address, name string) (string, e
 	if err := sc.Err(); err != nil {
 		return "", plainError(err)
 	}
-	return "", errors.New("the release has no checksum for this computer")
+	return "", ErrNoChecksum
 }
 
 func (u *Updater) get(ctx context.Context, address string) (*http.Response, error) {
@@ -228,10 +253,10 @@ func (u *Updater) get(ctx context.Context, address string) (*http.Response, erro
 	}
 	client := http.Client{CheckRedirect: func(to *http.Request, via []*http.Request) error {
 		if len(via) > 9 {
-			return errors.New("too many redirects")
+			return ErrRedirects
 		}
 		if via[0].URL.Scheme == "https" && to.URL.Scheme != "https" {
-			return errors.New("the download leaves HTTPS")
+			return ErrLeavesHTTPS
 		}
 		return nil
 	}}
@@ -241,7 +266,7 @@ func (u *Updater) get(ctx context.Context, address string) (*http.Response, erro
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, fmt.Errorf("the server answered %d", res.StatusCode)
+		return nil, &StatusError{res.StatusCode}
 	}
 	return res, nil
 }
@@ -251,18 +276,18 @@ func (u *Updater) old() string { return u.path + ".old" }
 func (u *Updater) replace(temp string) error {
 	if u.goos != "windows" {
 		if os.Rename(temp, u.path) != nil {
-			return errors.New("the program file could not be replaced")
+			return ErrReplace
 		}
 		return nil
 	}
 	// Windows lets a running program be renamed, but not replaced.
 	os.Remove(u.old())
 	if os.Rename(u.path, u.old()) != nil {
-		return errors.New("the program file could not be replaced")
+		return ErrReplace
 	}
 	if os.Rename(temp, u.path) != nil {
 		os.Rename(u.old(), u.path)
-		return errors.New("the program file could not be replaced")
+		return ErrReplace
 	}
 	return nil
 }

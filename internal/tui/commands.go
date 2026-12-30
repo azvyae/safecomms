@@ -11,42 +11,34 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/media"
 	"github.com/azvyae/safecomms/internal/session"
 )
 
 // Command is one parsed slash command.
 type Command struct {
-	Name string // send, open, save, cancel, burn or help
+	Name string // in English: send, open, save, cancel, burn or help
 	N    int    // with open, save and cancel, where 0 means the one that is moving
 	Path string // with send and save
 }
 
-// Help lists the commands, one per line.
-var Help = []string{
-	"/send <file>          send a picture, a video or any other file",
-	"/open <number>        open a link or a received file in the browser",
-	"/save <number> [to]   write a received file to this computer",
-	"/cancel [number]      stop a file that is moving, yours or theirs",
-	"/burn                 end the chat on both sides",
-	"/help                 show this list",
-}
-
-// Parse reads a line. The second result says whether it is a command at all.
-func Parse(line string) (Command, bool, error) {
+// Parse reads a line. The second result says whether it is a command at all. The
+// names of both languages work, and errors are in language l.
+func Parse(l *lang.Language, line string) (Command, bool, error) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "/") {
 		return Command{}, false, nil
 	}
 	name, rest, _ := strings.Cut(line[1:], " ")
 	rest = strings.TrimSpace(rest)
-	c := Command{Name: strings.ToLower(name)}
+	c := Command{Name: lang.Command(name)}
 	switch c.Name {
 	case "help", "burn":
 		return c, true, nil
 	case "send":
 		if rest == "" {
-			return c, true, errors.New("say which file: /send <file>. You can drag a file into this window")
+			return c, true, errors.New(l.SayFile)
 		}
 		c.Path = localPath(rest)
 		return c, true, nil
@@ -59,7 +51,7 @@ func Parse(line string) (Command, bool, error) {
 		num, path, _ := strings.Cut(rest, " ")
 		n, err := strconv.Atoi(strings.Trim(num, "[]"))
 		if err != nil || n < 1 {
-			return c, true, fmt.Errorf("say which number: /%s 1", c.Name)
+			return c, true, fmt.Errorf(l.SayNumber, l.CommandName(c.Name))
 		}
 		c.N = n
 		if path = strings.TrimSpace(path); path != "" && c.Name == "save" {
@@ -67,7 +59,7 @@ func Parse(line string) (Command, bool, error) {
 		}
 		return c, true, nil
 	}
-	return c, true, fmt.Errorf("there is no command /%s. Type /help for the list", media.Clean(name))
+	return c, true, fmt.Errorf(l.NoCommand, media.Clean(name))
 }
 
 // localPath reads a path as typed, quoted or dragged into the terminal.
@@ -106,6 +98,7 @@ type Item struct {
 
 // Items keeps the numbered links and files of one session, and shows them.
 type Items struct {
+	Lang    *lang.Language
 	OpenURL func(string) error
 	list    []*Item
 	files   map[fileKey]int // the numbers of the files
@@ -147,7 +140,7 @@ func (s *Items) Track(e session.Event) int {
 
 func (s *Items) at(n int) (*Item, error) {
 	if n < 1 || n > len(s.list) {
-		return nil, fmt.Errorf("there is nothing with the number %d", n)
+		return nil, fmt.Errorf(s.Lang.NoItem, n)
 	}
 	return s.list[n-1], nil
 }
@@ -160,11 +153,11 @@ func (s *Items) get(n int) (*Item, error) {
 	case it.Ready:
 		return it, nil
 	case it.File.Out:
-		return nil, fmt.Errorf("%s is your own file", it.File.Name)
+		return nil, fmt.Errorf(s.Lang.OwnFile, it.File.Name)
 	case it.Moving:
-		return nil, fmt.Errorf("%s is still arriving, wait for READY", it.File.Name)
+		return nil, fmt.Errorf(s.Lang.Arriving, it.File.Name)
 	}
-	return nil, fmt.Errorf("%s did not arrive", it.File.Name)
+	return nil, fmt.Errorf(s.Lang.NotArrived, it.File.Name)
 }
 
 // Cancel stops file n with cancel, or with n 0 the only one that is moving.
@@ -174,14 +167,14 @@ func (s *Items) Cancel(n int, cancel func(out bool, id uint32) error) error {
 		for i, it := range s.list {
 			if it.Moving {
 				n = i + 1
-				moving = append(moving, fmt.Sprintf("/cancel %d", n))
+				moving = append(moving, fmt.Sprintf("/%s %d", s.Lang.CmdCancel, n))
 			}
 		}
 		if len(moving) == 0 {
-			return errors.New("no file is moving")
+			return errors.New(s.Lang.NoneMoving)
 		}
 		if len(moving) > 1 {
-			return fmt.Errorf("%d files are moving, say which: %s", len(moving), strings.Join(moving, " or "))
+			return fmt.Errorf(s.Lang.ManyMoving, len(moving), strings.Join(moving, s.Lang.Or))
 		}
 	}
 	it, err := s.at(n)
@@ -189,22 +182,11 @@ func (s *Items) Cancel(n int, cancel func(out bool, id uint32) error) error {
 	case err != nil:
 		return err
 	case it.URL != "":
-		return fmt.Errorf("number %d is a link, not a file", n)
+		return fmt.Errorf(s.Lang.NotAFile, n)
 	case !it.Moving:
-		return fmt.Errorf("%s is not moving", it.File.Name)
+		return fmt.Errorf(s.Lang.NotMoving, it.File.Name)
 	}
 	return cancel(it.File.Out, it.File.ID)
-}
-
-// CancelledBy says who stopped a file, "you" or "them", or "" when it failed.
-func CancelledBy(err error) string {
-	switch {
-	case errors.Is(err, session.ErrByYou):
-		return "you"
-	case errors.Is(err, session.ErrByThem):
-		return "them"
-	}
-	return ""
 }
 
 // Open shows item n in the browser and returns the address.
@@ -216,7 +198,7 @@ func (s *Items) Open(n int) (string, error) {
 	address := it.URL
 	if address == "" {
 		if s.viewer == nil {
-			if s.viewer, err = media.NewViewer(); err != nil {
+			if s.viewer, err = media.NewViewer(media.PageText{Lang: s.Lang.Code, Download: s.Lang.PageDownload, Note: s.Lang.PageNote}); err != nil {
 				return "", err
 			}
 		}
@@ -229,7 +211,7 @@ func (s *Items) Open(n int) (string, error) {
 func (s *Items) File(n int) (*Item, error) {
 	it, err := s.get(n)
 	if err == nil && it.URL != "" {
-		err = fmt.Errorf("number %d is a link, not a file", n)
+		err = fmt.Errorf(s.Lang.NotAFile, n)
 	}
 	return it, err
 }

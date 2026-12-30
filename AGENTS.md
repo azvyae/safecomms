@@ -7,13 +7,14 @@ A command line chat for exactly two people: end to end encrypted, peer to peer, 
 | Path | Holds |
 | --- | --- |
 | `cmd/safecomms` | The program's entry: flags, `version`, `update`, `doctor`, `--plain` |
-| `internal/words` | The 2048 word list, new passphrases, checking and completing words |
+| `internal/words` | The two 2048 word lists (English, Indonesian), new passphrases, checking and completing words |
 | `internal/kex` | Keys from the passphrase, signal sealing, the session handshake, records |
 | `internal/rendezvous` | Client of the Worker's `/api/time` and `/api/channel/<id>` |
 | `internal/link` | The WebRTC data channels (pion), main and lanes, offer and answer |
 | `internal/session` | Text, files, cancel, burn, keepalive over a link; lanes for files (`lanes.go`) |
 | `internal/update` | The check for a newer release, the download and the replacement of the program |
 | `internal/media` | Picture preview in the terminal, the in-memory viewer on 127.0.0.1, opening links |
+| `internal/lang` | Every sentence the program shows, in `en.go` and `id.go`, the language of errors, and which language to start in |
 | `internal/tui` | The full screen interface (Bubble Tea) |
 | `internal/sigtest` | The rendezvous in Go, for tests only |
 | `site/` | safecomms.azvya.dev: static pages, install scripts, and the rendezvous Durable Object (Worker `safecomms-web`) |
@@ -24,6 +25,8 @@ A command line chat for exactly two people: end to end encrypted, peer to peer, 
 - At start the program checks GitHub releases for a newer version and installs it. `SAFECOMMS_NO_UPDATE=1` or `--no-update` turns that off. Tests never reach GitHub.
 - The passphrase never comes from a command line argument.
 - No relay and no TURN: if the two cannot reach each other directly, the session fails and says so.
+- Every new sentence goes into both catalogs of `internal/lang`, with the same `%` verbs. Lower packages return sentinel or typed errors in English, and `internal/lang/errors.go` says them in the language of the person. The words in brackets of `--plain` are never translated.
+- Never change `internal/words/*.txt`: two versions could not meet any more.
 - Text from the other side is cleaned of control characters before it reaches the terminal.
 - The site says only what the code does. SafeComms has had no outside security audit; the site says that too.
 - Instruction files are `AGENTS.md` only.

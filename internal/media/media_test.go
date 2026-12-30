@@ -207,7 +207,7 @@ func get(t *testing.T, url string, head map[string]string) (*http.Response, stri
 }
 
 func TestViewer(t *testing.T) {
-	v, err := NewViewer()
+	v, err := NewViewer(PageText{Lang: "id", Download: "Unduh", Note: "Dari memori."})
 	if err != nil {
 		t.Fatal(err)
 	}

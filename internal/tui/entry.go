@@ -12,13 +12,14 @@ import (
 
 // entry is the 16 slots a passphrase is typed into.
 type entry struct {
+	list  words.List
 	slots [words.Count]string
 	cur   int
 }
 
 // ghost is the rest of the only word that starts like slot i, or "".
 func (e *entry) ghost(i int) string {
-	if all := words.Complete(e.slots[i]); len(all) == 1 {
+	if all := words.Complete(e.list, e.slots[i]); len(all) == 1 {
 		return all[0][len(e.slots[i]):]
 	}
 	return ""
@@ -27,18 +28,18 @@ func (e *entry) ghost(i int) string {
 // bad says that no word starts like slot i, or that a slot left behind is no word.
 func (e *entry) bad(i int) bool {
 	s := e.slots[i]
-	return s != "" && (len(words.Complete(s)) == 0 || (i != e.cur && !words.Has(s)))
+	return s != "" && (len(words.Complete(e.list, s)) == 0 || (i != e.cur && !words.Has(e.list, s)))
 }
 
 // accept completes the current slot and says whether it now holds a word.
 func (e *entry) accept() bool {
 	e.slots[e.cur] += e.ghost(e.cur)
-	return words.Has(e.slots[e.cur])
+	return words.Has(e.list, e.slots[e.cur])
 }
 
 func (e *entry) complete() bool {
 	for _, s := range e.slots {
-		if !words.Has(s) {
+		if !words.Has(e.list, s) {
 			return false
 		}
 	}
@@ -50,7 +51,7 @@ func (e *entry) phrase() string { return strings.Join(e.slots[:], " ") }
 // next moves to the following slot that still needs a word, else stays.
 func (e *entry) next() {
 	for d := 1; d <= words.Count; d++ {
-		if i := (e.cur + d) % words.Count; !words.Has(e.slots[i]) {
+		if i := (e.cur + d) % words.Count; !words.Has(e.list, e.slots[i]) {
 			e.cur = i
 			return
 		}
@@ -63,7 +64,8 @@ func (e *entry) typed(r rune) {
 	}
 }
 
-// paste fills the slots. Numbers, as in "1. word", are skipped.
+// paste fills the slots. Numbers, as in "1. word", are skipped. A whole
+// passphrase brings its list with it.
 func (e *entry) paste(text string) {
 	var got []string
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) }) {
@@ -74,6 +76,7 @@ func (e *entry) paste(text string) {
 	}
 	if len(got) >= words.Count {
 		e.cur = 0
+		e.list = words.Detect(got[:words.Count], e.list)
 	}
 	for _, w := range got {
 		e.slots[e.cur] = w
@@ -100,16 +103,18 @@ func (m *model) updateEntry(k tea.KeyMsg) tea.Cmd {
 	case tea.KeySpace, tea.KeyTab, tea.KeyEnter:
 		if k.Type == tea.KeyEnter && e.complete() {
 			phrase := e.phrase()
-			return m.connect(phrase)
+			return m.connect(phrase, e.list)
 		}
 		switch {
 		case e.accept():
 			e.next()
 		case e.slots[e.cur] == "":
-		case len(words.Complete(e.slots[e.cur])) > 1:
-			m.notice = "MORE THAN ONE WORD STARTS WITH " + strings.ToUpper(e.slots[e.cur]) + ", TYPE ANOTHER LETTER"
+		case len(words.Complete(e.list, e.slots[e.cur])) > 1:
+			m.notice = fmt.Sprintf(m.lang.WordMany, strings.ToUpper(e.slots[e.cur]))
+		case len(words.Complete(e.list.Other(), e.slots[e.cur])) == 1 || words.Has(e.list.Other(), e.slots[e.cur]):
+			m.notice = fmt.Sprintf(m.lang.WordOther, m.lang.ListName(e.list.Other()))
 		default:
-			m.notice = "THAT WORD IS NOT IN THE LIST"
+			m.notice = m.lang.WordUnknown
 		}
 	case tea.KeyBackspace, tea.KeyCtrlH:
 		if s := e.slots[e.cur]; s != "" {
@@ -118,7 +123,9 @@ func (m *model) updateEntry(k tea.KeyMsg) tea.Cmd {
 			e.cur--
 		}
 	case tea.KeyCtrlU:
-		*e = entry{}
+		*e = entry{list: e.list}
+	case tea.KeyCtrlL:
+		e.list = e.list.Other()
 	case tea.KeyLeft, tea.KeyShiftTab:
 		e.cur = max(0, e.cur-1)
 	case tea.KeyRight:
@@ -141,12 +148,12 @@ func (m *model) updateEntry(k tea.KeyMsg) tea.Cmd {
 }
 
 func (m *model) viewEntry() []string {
-	t, e := m.theme, &m.entry
+	t, l, e := m.theme, m.lang, &m.entry
 	lines := []string{
-		t.strong.Render("ENTER THE 16 WORDS"),
+		t.strong.Render(l.EntryTitle),
 		"",
-		t.muted.Render("The first letters are enough. Space takes the word and moves on."),
-		t.muted.Render("You can also paste all 16 at once."),
+		t.muted.Render(l.EntryHow),
+		t.muted.Render(l.EntryPaste),
 		"",
 	}
 	lines = append(lines, grid(func(i int) string {
@@ -171,16 +178,17 @@ func (m *model) viewEntry() []string {
 	})...)
 	have := 0
 	for _, s := range e.slots {
-		if words.Has(s) {
+		if words.Has(e.list, s) {
 			have++
 		}
 	}
 	lines = append(lines, "")
 	if e.complete() {
-		lines = append(lines, t.amber.Render("16 OF 16. WHEN BOTH ARE READY, PRESS ENTER."),
-			t.muted.Render("The other side must press Enter within the same 30 seconds."))
+		lines = append(lines, t.amber.Render(l.EntryReady),
+			t.muted.Render(l.EntryWithin))
 	} else {
-		lines = append(lines, t.muted.Render(fmt.Sprintf("%d OF 16", have)))
+		lines = append(lines, t.muted.Render(fmt.Sprintf(l.EntryCount, have)),
+			t.dim.Render(fmt.Sprintf(l.EntryList, l.ListName(e.list))))
 	}
 	return lines
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -118,15 +119,15 @@ func (m *model) event(e session.Event) tea.Cmd {
 	case session.LanesChanged:
 		c.lanes = e.Lanes
 	case session.YouBurned:
-		m.end("YOU BURNED THE CHANNEL")
+		m.end(m.lang.EndYou)
 		return nil
 	case session.PeerBurned:
-		m.end("THE OTHER SIDE BURNED THE CHANNEL")
+		m.end(m.lang.EndThem)
 		return nil
 	case session.LinkLost:
-		reason := "THE LINK WAS LOST"
+		reason := m.lang.EndLost
 		if e.Err != nil {
-			reason += ": " + e.Err.Error()
+			reason += ": " + m.lang.Error(e.Err)
 		}
 		m.end(reason)
 		return nil
@@ -160,24 +161,27 @@ func (m *model) fileEvent(e session.Event) tea.Cmd {
 	if e.File.Size > 0 {
 		percent = e.File.Done * 100 / e.File.Size
 	}
-	verb := "RECEIVING"
+	verb := m.lang.StateReceiving
 	if e.File.Out {
-		verb = "SENDING"
+		verb = m.lang.StateSending
 	}
 	switch e.Kind {
 	case session.FileFailed:
-		l.failed, l.state = true, "FAILED"
-		if by := CancelledBy(e.Err); by != "" {
-			l.state = "CANCELLED BY " + strings.ToUpper(by)
-		} else if e.Err != nil {
-			l.state += ": " + media.Clean(e.Err.Error())
+		l.failed, l.state = true, m.lang.StateFailed
+		switch {
+		case errors.Is(e.Err, session.ErrByYou):
+			l.state = m.lang.StateByYou
+		case errors.Is(e.Err, session.ErrByThem):
+			l.state = m.lang.StateByThem
+		case e.Err != nil:
+			l.state += ": " + media.Clean(m.lang.Error(e.Err))
 		}
 	case session.FileCompleted:
 		if e.File.Out {
-			l.state = "SENT"
+			l.state = m.lang.StateSent
 			return nil
 		}
-		l.state = fmt.Sprintf("READY  /open %d  /save %d", l.number, l.number)
+		l.state = fmt.Sprintf("%s  /%s %d  /%s %d", m.lang.StateReady, m.lang.CmdOpen, l.number, m.lang.CmdSave, l.number)
 		return m.preview(l, c.items.list[n-1])
 	default:
 		l.state = fmt.Sprintf("%s %d%%", verb, percent)
@@ -219,10 +223,10 @@ func (m *model) savedFile(msg savedMsg) {
 		return
 	}
 	if msg.err != nil {
-		m.say(lineError, msg.err.Error())
+		m.say(lineError, m.lang.Error(msg.err))
 		return
 	}
-	m.say(lineNote, "Saved to "+msg.path+". It stays there after the chat.")
+	m.say(lineNote, fmt.Sprintf(m.lang.Saved, msg.path))
 }
 
 func (m *model) updateChat(k tea.KeyMsg) tea.Cmd {
@@ -266,10 +270,10 @@ func (m *model) enter() tea.Cmd {
 	if text == "" {
 		return nil
 	}
-	cmd, is, err := Parse(text)
+	cmd, is, err := Parse(m.lang, text)
 	if !is {
 		if err := c.conn.SendText(text); err != nil {
-			m.say(lineError, err.Error())
+			m.say(lineError, m.lang.Error(err))
 			return nil // the text stays in the input
 		}
 		m.message(lineYou, text)
@@ -280,35 +284,35 @@ func (m *model) enter() tea.Cmd {
 		return nil
 	}
 	if err != nil {
-		m.say(lineError, err.Error())
+		m.say(lineError, m.lang.Error(err))
 		return nil
 	}
 	switch cmd.Name {
 	case "help":
-		for _, h := range Help {
+		for h := range strings.SplitSeq(m.lang.Help, "\n") {
 			m.say(lineNote, h)
 		}
 	case "burn":
 		return m.burn()
 	case "send":
 		if err := c.conn.SendFile(cmd.Path); err != nil {
-			m.say(lineError, err.Error())
+			m.say(lineError, m.lang.Error(err))
 		}
 	case "cancel":
 		if err := c.items.Cancel(cmd.N, c.conn.Cancel); err != nil {
-			m.say(lineError, err.Error())
+			m.say(lineError, m.lang.Error(err))
 		}
 	case "open":
 		address, err := c.items.Open(cmd.N)
 		if err != nil {
-			m.say(lineError, err.Error())
+			m.say(lineError, m.lang.Error(err))
 			return nil
 		}
-		m.say(lineNote, "Opened in the browser: "+address)
+		m.say(lineNote, fmt.Sprintf(m.lang.Opened, address))
 	case "save":
 		it, err := c.items.File(cmd.N)
 		if err != nil {
-			m.say(lineError, err.Error())
+			m.say(lineError, m.lang.Error(err))
 			return nil
 		}
 		return func() tea.Msg {
@@ -328,9 +332,9 @@ func (m *model) draw(l *line) []string {
 	label, style := "", t.muted
 	switch l.kind {
 	case lineYou:
-		label = "YOU"
+		label = m.lang.LabelYou
 	case lineThem:
-		label, style = "THEM", t.strong
+		label, style = m.lang.LabelThem, t.strong
 	case lineError:
 		label, style = "!", t.red
 	}
@@ -374,18 +378,18 @@ func (m *model) allLines() []string {
 func (m *model) listHeight() int { return max(1, m.h-8) }
 
 func (m *model) viewChat() string {
-	t, c := m.theme, &m.chat
+	t, l, c := m.theme, m.lang, &m.chat
 	rule := t.dim.Render(strings.Repeat(t.rule, m.w))
 	since := c.now.Sub(c.since).Round(time.Second)
 	clock := fmt.Sprintf("%02d:%02d:%02d", int(since.Hours()), int(since.Minutes())%60, int(since.Seconds())%60)
-	path := strings.ToUpper(c.path)
+	path := strings.ToUpper(l.Path(c.path))
 	if c.lanes > 0 {
-		path += fmt.Sprintf("  LANES %d", c.lanes)
+		path += "  " + fmt.Sprintf(l.Lanes, c.lanes)
 	}
 	lines := []string{
 		m.strip(),
-		spread(" "+t.strong.Render("CHANNEL OPEN")+t.muted.Render("  "+path), t.muted.Render(clock+" "), m.w),
-		spread(" "+t.muted.Render("SEAL  ")+t.amber.Render(strings.Join(c.seal[:], " ")), t.dim.Render("BOTH SIDES SEE THE SAME SEAL "), m.w),
+		spread(" "+t.strong.Render(l.ChannelOpen)+t.muted.Render("  "+path), t.muted.Render(clock+" "), m.w),
+		spread(" "+t.muted.Render(l.Seal+"  ")+t.amber.Render(strings.Join(c.seal[:], " ")), t.dim.Render(l.SealSame+" "), m.w),
 		rule,
 	}
 	all, height := m.allLines(), m.listHeight()
@@ -396,15 +400,15 @@ func (m *model) viewChat() string {
 	for range height - len(shown) {
 		lines = append(lines, "")
 	}
-	status := t.muted.Render(" /send  /open  /save  /cancel  /burn  /help")
-	right := t.dim.Render("PGUP PGDN SCROLL ")
+	status := t.muted.Render(" /" + strings.Join([]string{l.CmdSend, l.CmdOpen, l.CmdSave, l.CmdCancel, l.CmdBurn, l.CmdHelp}, "  /"))
+	right := t.dim.Render(l.Scroll + " ")
 	switch {
 	case c.burning:
-		status = t.red.Render(" BURNING")
+		status = t.red.Render(" " + l.Burning)
 	case c.asked:
-		status = t.red.Render(" PRESS CTRL+C AGAIN TO BURN THE CHANNEL AND LEAVE")
+		status = t.red.Render(" " + l.BurnAsk)
 	case c.scroll > 0:
-		status = t.amber.Render(" OLDER MESSAGES. PGDN GOES TO THE NEWEST")
+		status = t.amber.Render(" " + l.Older)
 	}
 	lines = append(lines, rule, " "+c.input.View(), rule, spread(status, right, m.w))
 	return t.paint(lines, m.w, m.h)

@@ -50,6 +50,15 @@ Files travel over up to four extra direct connections at once, so they arrive fa
 
 On the command line: `safecomms doctor` checks your terminal and network and says what to do. `safecomms help` lists the options.
 
+## Bahasa Indonesia
+
+SafeComms speaks English and Indonesian. It starts in the language of your system.
+
+- Press `L` on the first screen to switch, or start with `safecomms --lang id` (or `--lang en`). `SAFECOMMS_LANG=id` does the same.
+- Nothing is saved: a switch with `L` lasts until you close SafeComms.
+- In Indonesian the 16 new words are Indonesian too. Both sides must type the same words, but each may use another language on the screen. While you type words, `Ctrl+L` changes the word list. Pasting all 16 finds the list by itself.
+- The commands have Indonesian names. Both sets always work: `/kirim` (send), `/buka` (open), `/simpan` (save), `/batal` (cancel), `/bakar` (burn), `/bantuan` (help).
+
 ## Updates
 
 When it starts, SafeComms asks GitHub whether there is a newer release. If there is, it downloads it, checks its SHA-256 checksum, replaces its own file and starts again. When GitHub cannot be reached, it starts as usual.
@@ -91,4 +100,4 @@ go test ./...
 go build ./cmd/safecomms
 ```
 
-MIT licence. To report a weakness, see [SECURITY.md](SECURITY.md).
+MIT licence, except the Indonesian word list, which is CC BY-SA 4.0 ([NOTICE](internal/words/NOTICE)). To report a weakness, see [SECURITY.md](SECURITY.md).

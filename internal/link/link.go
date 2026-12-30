@@ -29,6 +29,32 @@ var (
 	ErrStopped = errors.New("stopped")
 )
 
+// NetworkError means this computer lets us make no connection at all.
+type NetworkError struct{ Err error }
+
+func (e *NetworkError) Error() string {
+	return "the network of this computer cannot be used: " + e.Err.Error()
+}
+
+func (e *NetworkError) Unwrap() error { return e.Err }
+
+// OfferError means the description of the other side makes no sense to us.
+type OfferError struct{ Err error }
+
+func (e *OfferError) Error() string {
+	return "the other side sent a connection offer this program does not understand: " + e.Err.Error()
+}
+
+func (e *OfferError) Unwrap() error { return e.Err }
+
+// What Path returns.
+const (
+	PathDirect = "direct"
+	PathNAT    = "direct, through NAT"
+	PathNoNAT  = "direct, no NAT"
+	PathSame   = "direct, same network"
+)
+
 const (
 	channelName = "safecomms"
 	laneName    = "safecomms-lane-"
@@ -134,7 +160,7 @@ func connect(ctx context.Context, role, label string, opts Options, send func(we
 		closed: make(chan struct{}),
 	}
 	if l.pc, err = peerConnection(opts); err != nil {
-		return nil, fmt.Errorf("the network of this computer cannot be used: %w", err)
+		return nil, &NetworkError{err}
 	}
 	defer func() {
 		if err != nil {
@@ -254,7 +280,7 @@ func (l *Link) takeRemote(want webrtc.SDPType, recv func(webrtc.SDPType) (string
 		return err
 	}
 	if err := l.pc.SetRemoteDescription(webrtc.SessionDescription{Type: want, SDP: sdp}); err != nil {
-		return fmt.Errorf("the other side sent a connection offer this program does not understand: %w", err)
+		return &OfferError{err}
 	}
 	return nil
 }
@@ -353,18 +379,18 @@ func (l *Link) Close() {
 	})
 }
 
-// Path says in words how the two sides are connected.
+// Path says how the two sides are connected, as one of the Path constants.
 func (l *Link) Path() string {
 	pair, err := l.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
 	if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
-		return "direct"
+		return PathDirect
 	}
 	if pair.Local.Typ != webrtc.ICECandidateTypeHost || pair.Remote.Typ != webrtc.ICECandidateTypeHost {
-		return "direct, through NAT"
+		return PathNAT
 	}
 	if ip, err := netip.ParseAddr(pair.Remote.Address); err == nil && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
 		// Two computers with public addresses, most often IPv6: not one network.
-		return "direct, no NAT"
+		return PathNoNAT
 	}
-	return "direct, same network"
+	return PathSame
 }

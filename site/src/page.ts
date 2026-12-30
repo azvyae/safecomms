@@ -2,7 +2,7 @@
 import { COPY, FIXED } from "./copy";
 import { demo } from "./demo";
 import { diagram } from "./diagram";
-import { HELP, type HelpGroup } from "./help";
+import { CHAT, HELP, type HelpGroup } from "./help";
 import { INSTALL, RUN_ONCE, SYSTEMS } from "./releases";
 import {
     AZVYA,
@@ -136,8 +136,14 @@ function home(lang: Lang, asset: Asset): string {
             return `<div data-quick="${system}"${system === "unix" ? " hidden" : ""}>${command(INSTALL[system], lang, label)}</div>`;
         })
         .join("");
+    // The Indonesian page names each chat command in both languages.
+    const chat = CHAT.map(({ key, rest, ...name }) => [
+        rest ? `${name[lang]} ${rest}` : name[lang],
+        send.chat[key],
+        lang === "en" ? "" : name.en,
+    ]);
     const table = (title: string, rows: string[][]) =>
-        `<h3>${html(title)}</h3><dl>${rows.map(([name, text]) => `<div><dt><code>${html(name)}</code></dt><dd>${rich(text)}</dd></div>`).join("")}</dl>`;
+        `<h3>${html(title)}</h3><dl>${rows.map(([name, text, also]) => `<div><dt><code>${html(name)}</code>${also ? ` <code class="also">${html(also)}</code>` : ""}</dt><dd>${rich(text)}</dd></div>`).join("")}</dl>`;
 
     // What each line of the record says, and who can read it.
     const [first, second, , fourth, fifth] = t.demo.messages;
@@ -166,7 +172,7 @@ ${demo(lang, asset("photo.png"), asset("demo.js"))}
 <div class="once"><h3>${html(install.onceTitle)}</h3><p>${html(install.once)}</p>${RUN_ONCE.map((c) => command(c, lang)).join("")}<p><a href="${PATHS.help[lang]}">${html(install.trouble)}</a></p></div>
 </section>
 
-<section class="steps" id="session"><div class="wrap"><h2>${html(session.title)}</h2></div>
+<section class="steps" id="session"><div class="wrap"><h2>${html(session.title)}</h2><p>${rich(session.language)}</p></div>
 <ol>${session.steps
         .map(
             ([title, text], i) =>
@@ -175,7 +181,7 @@ ${demo(lang, asset("photo.png"), asset("demo.js"))}
         .join("")}</ol></section>
 
 <section class="send wrap"><div class="say"><h2>${html(send.title)}</h2><p>${html(send.lead)}</p>${send.moving.map((p) => `<p>${rich(p)}</p>`).join("")}</div>
-<div class="orders"><div>${table(send.inside, send.chat)}</div><div>${table(send.outside, send.shell)}</div></div></section>
+<div class="orders"><div>${table(send.inside, chat)}<p class="small">${rich(send.names)}</p></div><div>${table(send.outside, send.shell)}</div></div></section>
 
 <section class="paper"><div class="wrap sheet">${CROSS}${CROSS}${CROSS}${CROSS}
 <div class="say"><h2>${html(record.title)}</h2><p>${html(record.lead)}</p>

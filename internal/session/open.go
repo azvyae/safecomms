@@ -31,6 +31,8 @@ const (
 type Options struct {
 	Server string   // https://...
 	STUN   []string // host:port
+	// List is the word list of a phrase whose words are all in both lists.
+	List words.List
 	// OnStage hears about progress. left is the seconds left in Waiting.
 	OnStage func(stage Stage, left int)
 	// Lanes is how many extra connections may carry files, 0 to MaxLanes.
@@ -46,7 +48,8 @@ func (o Options) link() link.Options { return link.Options{STUN: o.STUN, Loopbac
 
 const connectLimit = 20 * time.Second
 
-var errStopped = errors.New("the other side stopped the handshake, its words may differ or someone is interfering")
+// ErrStopped means the other side ended the handshake.
+var ErrStopped = errors.New("the other side stopped the handshake, its words may differ or someone is interfering")
 
 // Open meets the other side and returns an open session. phrase may have any
 // spacing and case. ctx ends the attempt, not the session.
@@ -56,7 +59,7 @@ func Open(ctx context.Context, phrase string, opts Options) (*Session, error) {
 			opts.OnStage(s, left)
 		}
 	}
-	phrase, err := words.Normalize(phrase)
+	phrase, list, err := words.Normalize(phrase, opts.List)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +117,7 @@ func Open(ctx context.Context, phrase string, opts Options) (*Session, error) {
 		}
 		return nil, err
 	}
+	opts.List = list
 	s := start(l, ks, role, opts)
 	stage(Opened, 0)
 	return s, nil
@@ -162,7 +166,7 @@ func shake(l *link.Link, role string, psk []byte, channel string) (*kex.Session,
 	recv := func() ([]byte, error) {
 		m, err := l.Recv()
 		if err != nil {
-			return nil, errStopped
+			return nil, ErrStopped
 		}
 		return m, nil
 	}
@@ -173,7 +177,7 @@ func shake(l *link.Link, role string, psk []byte, channel string) (*kex.Session,
 		}
 		defer i.Wipe()
 		if err := l.Send(i.Hello()); err != nil {
-			return nil, errStopped
+			return nil, ErrStopped
 		}
 		hello, err := recv()
 		if err != nil {
@@ -184,7 +188,7 @@ func shake(l *link.Link, role string, psk []byte, channel string) (*kex.Session,
 			return nil, err
 		}
 		if err := l.Send(confirm); err != nil {
-			return nil, errStopped
+			return nil, ErrStopped
 		}
 		if confirm, err = recv(); err != nil {
 			return nil, err
@@ -202,7 +206,7 @@ func shake(l *link.Link, role string, psk []byte, channel string) (*kex.Session,
 		return nil, err
 	}
 	if err := l.Send(reply); err != nil {
-		return nil, errStopped
+		return nil, ErrStopped
 	}
 	confirm, err := recv()
 	if err != nil {
@@ -213,28 +217,7 @@ func shake(l *link.Link, role string, psk []byte, channel string) (*kex.Session,
 		return nil, err
 	}
 	if err := l.Send(reply); err != nil {
-		return s, errStopped
+		return s, ErrStopped
 	}
 	return s, nil
-}
-
-// Hint is one line of advice for an error of Open, or "".
-func Hint(err error) string {
-	switch {
-	case errors.Is(err, rendezvous.ErrTimeout):
-		return "Both must press Enter within the same 30 seconds, with exactly the same 16 words."
-	case errors.Is(err, rendezvous.ErrLeft):
-		return "Agree on a moment and let both sides try again. Check that the words are the same."
-	case errors.Is(err, link.ErrNoPath), errors.Is(err, rendezvous.ErrDone):
-		return "One network blocks direct links. Try another network or a phone hotspot, or turn off the VPN."
-	case errors.Is(err, kex.ErrTamper), errors.Is(err, errStopped):
-		return "Compare the 16 words. If they are the same, make new words and share them another way."
-	case errors.Is(err, rendezvous.ErrFull):
-		return "If that was not you two, someone else knows the words. Make new ones."
-	case errors.Is(err, rendezvous.ErrServer):
-		return "Check the internet connection, then run: safecomms doctor"
-	case errors.Is(err, rendezvous.ErrProtocol):
-		return "Install the newest version on both sides."
-	}
-	return ""
 }

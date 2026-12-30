@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,16 +11,17 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/media"
 	"github.com/azvyae/safecomms/internal/session"
 	"github.com/azvyae/safecomms/internal/tui"
 	"github.com/azvyae/safecomms/internal/words"
 )
 
-func plainNew(out io.Writer) int {
-	p, err := words.New()
+func plainNew(out io.Writer, l *lang.Language) int {
+	p, err := words.New(l.Words)
 	if err != nil {
-		fmt.Fprintln(out, "[error]", err)
+		fmt.Fprintln(out, "[error]", l.Error(err))
 		return 1
 	}
 	fmt.Fprintln(out, p)
@@ -27,10 +29,12 @@ func plainNew(out io.Writer) int {
 }
 
 // plain is the line mode. Its output is read by tests and scripts: every line
-// starts with a fixed word in brackets. Keep it stable.
+// starts with a fixed word in brackets. Keep it stable: only what follows the
+// word is in the language of the person.
 func plain(in io.Reader, out io.Writer, c config, phrase string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
+	l := c.lang
 	say := func(tag, format string, a ...any) {
 		fmt.Fprintf(out, "["+tag+"] "+format+"\n", a...)
 	}
@@ -52,7 +56,7 @@ func plain(in io.Reader, out io.Writer, c config, phrase string) int {
 	}()
 
 	if phrase == "" {
-		say("status", "type the 16 words and press Enter")
+		say("status", "%s", l.PlainType)
 		select {
 		case phrase = <-lines:
 		case <-ctx.Done():
@@ -61,41 +65,41 @@ func plain(in io.Reader, out io.Writer, c config, phrase string) int {
 	}
 
 	last := session.Stage(-1)
-	s, err := session.Open(ctx, phrase, session.Options{Server: c.server, STUN: c.stun, Loopback: c.loopback, Lanes: c.lanes, OnStage: func(st session.Stage, left int) {
+	s, err := session.Open(ctx, phrase, session.Options{List: l.Words, Server: c.server, STUN: c.stun, Loopback: c.loopback, Lanes: c.lanes, OnStage: func(st session.Stage, left int) {
 		if st == last {
 			return
 		}
 		last = st
 		switch st {
 		case session.Deriving:
-			say("status", "deriving keys")
+			say("status", "%s", l.PlainKeys)
 		case session.Contacting:
-			say("status", "contacting rendezvous")
+			say("status", "%s", l.PlainContact)
 		case session.Waiting:
-			say("status", "waiting for the other side %ds", left)
+			say("status", l.PlainWait, left)
 		case session.Paired:
-			say("status", "paired")
+			say("status", "%s", l.PlainPaired)
 		case session.Connecting:
-			say("status", "connecting")
+			say("status", "%s", l.PlainConnecting)
 		case session.Handshake:
-			say("status", "handshake")
+			say("status", "%s", l.PlainHandshake)
 		}
 	}})
 	if ctx.Err() != nil && err != nil {
-		say("error", "stopped")
+		say("error", "%s", l.Stopped)
 		return 1
 	}
 	if err != nil {
-		say("error", "%s", media.Clean(err.Error()))
-		if h := session.Hint(err); h != "" {
+		say("error", "%s", media.Clean(l.Error(err)))
+		if h := l.Hint(err); h != "" {
 			say("hint", "%s", h)
 		}
 		return 1
 	}
 	seal := s.Seal()
-	say("open", "seal: %s path: %s", strings.Join(seal[:], " "), s.Path())
+	say("open", "seal: %s path: %s", strings.Join(seal[:], " "), l.Path(s.Path()))
 
-	items := tui.Items{OpenURL: media.OpenURL}
+	items := tui.Items{Lang: l, OpenURL: media.OpenURL}
 	defer items.Close()
 	input, interrupt := lines, ctx.Done()
 	burn := func() {
@@ -127,7 +131,8 @@ func plainLine(s *session.Session, items *tui.Items, say func(string, string, ..
 	if strings.TrimSpace(line) == "" {
 		return false
 	}
-	cmd, is, err := tui.Parse(line)
+	l := items.Lang
+	cmd, is, err := tui.Parse(items.Lang, line)
 	switch {
 	case !is:
 		err = s.SendText(line)
@@ -135,7 +140,7 @@ func plainLine(s *session.Session, items *tui.Items, say func(string, string, ..
 	case cmd.Name == "burn":
 		return true
 	case cmd.Name == "help":
-		for _, h := range tui.Help {
+		for h := range strings.SplitSeq(l.Help, "\n") {
 			say("help", "%s", h)
 		}
 	case cmd.Name == "send":
@@ -157,18 +162,19 @@ func plainLine(s *session.Session, items *tui.Items, say func(string, string, ..
 		}
 	}
 	if err != nil {
-		say("error", "%s", media.Clean(err.Error()))
+		say("error", "%s", media.Clean(l.Error(err)))
 	}
 	return false
 }
 
 func plainEvent(items *tui.Items, say func(string, string, ...any), e session.Event) (code int, ended bool) {
+	l := items.Lang
 	switch e.Kind {
 	case session.Text:
 		text := media.Clean(e.Text)
 		say("them", "%s", text)
-		for _, l := range media.Links(text) {
-			say("link", "%d %s", items.Add(&tui.Item{URL: l, Ready: true}), l)
+		for _, u := range media.Links(text) {
+			say("link", "%d %s", items.Add(&tui.Item{URL: u, Ready: true}), u)
 		}
 	case session.LanesChanged:
 		say("lanes", "%d", e.Lanes)
@@ -187,19 +193,22 @@ func plainEvent(items *tui.Items, say func(string, string, ...any), e session.Ev
 		say("file", "%d %s %d", n, e.File.Name, e.File.Size)
 	case session.FileFailed:
 		n := items.Track(e)
-		if by := tui.CancelledBy(e.Err); by != "" {
-			say("cancelled", "%d %s by %s", n, e.File.Name, by)
-			break
+		switch {
+		case errors.Is(e.Err, session.ErrByYou):
+			say("cancelled", "%d %s %s", n, e.File.Name, l.ByYou)
+		case errors.Is(e.Err, session.ErrByThem):
+			say("cancelled", "%d %s %s", n, e.File.Name, l.ByThem)
+		default:
+			say("error", "%s: %s", e.File.Name, media.Clean(l.Error(e.Err)))
 		}
-		say("error", "%s: %s", e.File.Name, media.Clean(e.Err.Error()))
 	case session.YouBurned:
-		say("ended", "you burned the channel")
+		say("ended", "%s", l.PlainEndYou)
 		return 0, true
 	case session.PeerBurned:
-		say("ended", "the other side burned the channel")
+		say("ended", "%s", l.PlainEndThem)
 		return 0, true
 	case session.LinkLost:
-		say("ended", "link lost: %s", media.Clean(e.Err.Error()))
+		say("ended", l.PlainLost, media.Clean(l.Error(e.Err)))
 		return 1, true
 	}
 	return 0, false
