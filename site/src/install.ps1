@@ -8,6 +8,19 @@ function Install-SafeComms {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     }
 
+    # The version a program reports, or nothing when it cannot be told.
+    function Read-Version($program) {
+        $ErrorActionPreference = 'SilentlyContinue'
+        $setting = $env:SAFECOMMS_NO_UPDATE
+        $env:SAFECOMMS_NO_UPDATE = '1'
+        try {
+            $said = [string]@(& $program version 2>$null)[0]
+            if ($said -like 'safecomms *') { $said.Substring(10).Trim() }
+        }
+        catch { }
+        finally { $env:SAFECOMMS_NO_UPDATE = $setting }
+    }
+
     # A 32 bit or emulated PowerShell names the real processor in the second variable.
     $processor = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $file = switch ($processor) {
@@ -18,6 +31,9 @@ function Install-SafeComms {
     $from = 'https://github.com/azvyae/safecomms/releases/latest/download/'
     $folder = Join-Path $env:LOCALAPPDATA 'Programs\SafeComms'
     $target = Join-Path $folder 'safecomms.exe'
+    $old = "$target.old"
+    $replaced = $false
+    $before = ''
     $work = Join-Path ([IO.Path]::GetTempPath()) ('safecomms-' + [Guid]::NewGuid().ToString('N'))
 
     New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -35,8 +51,24 @@ function Install-SafeComms {
         if ($actual -ne $expected) { throw "The downloaded file does not match its SHA-256 checksum, so nothing was installed. Run the command again." }
 
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
-        try { Move-Item -Force -Path $exe -Destination $target }
-        catch { throw "Could not write $target. Close SafeComms if it is running, then run the command again." }
+        if (Test-Path -LiteralPath $target) {
+            $before = Read-Version $target
+            # Windows does not let a running program be overwritten, but it can be renamed.
+            try {
+                if (Test-Path -LiteralPath $old) { Remove-Item -Force -LiteralPath $old -ErrorAction SilentlyContinue }
+                Rename-Item -LiteralPath $target -NewName 'safecomms.exe.old'
+            }
+            catch { throw 'The old SafeComms could not be moved aside. Close every SafeComms window, then run the install line again.' }
+            $replaced = $true
+        }
+        try { Move-Item -Force -LiteralPath $exe -Destination $target }
+        catch {
+            if ($replaced) { Move-Item -Force -LiteralPath $old -Destination $target -ErrorAction SilentlyContinue }
+            throw "Could not write $target. Close every SafeComms window, then run the install line again."
+        }
+        # This fails while the old program still runs. SafeComms removes the file at its next start.
+        try { if (Test-Path -LiteralPath $old) { Remove-Item -Force -LiteralPath $old -ErrorAction SilentlyContinue } }
+        catch { }
     }
     finally { Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue }
 
@@ -47,6 +79,12 @@ function Install-SafeComms {
     if (($env:Path -split ';') -notcontains $folder) { $env:Path = "$env:Path;$folder" }
 
     Write-Host ''
+    if ($replaced) {
+        $after = Read-Version $target
+        if (-not $before) { $before = 'the old version' }
+        if (-not $after) { $after = 'the new version' }
+        Write-Host "Replaced $before with $after"
+    }
     Write-Host "SafeComms is installed in $target"
     Write-Host 'Start it with:  safecomms'
     Write-Host 'Windows that were already open (cmd or another terminal) must be closed and opened again first.'

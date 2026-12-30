@@ -42,10 +42,20 @@ The files and their checksums are also on the releases page of this repository.
 | `/send <file>` | Sends a picture, a video or any other file, up to 256 MB. You can drag a file into the window |
 | `/open <number>` | Opens a link, or a received file, in the browser |
 | `/save <number> [to]` | Writes a received file to this computer. It never replaces a file |
+| `/cancel [number]` | Stops a file that is moving, yours or theirs. The chat goes on |
 | `/burn` | Ends the chat on both sides |
 | `/help` | Shows the list |
 
+Files travel over up to four extra direct connections at once, so they arrive faster and never hold up the chat.
+
 On the command line: `safecomms doctor` checks your terminal and network and says what to do. `safecomms help` lists the options.
+
+## Updates
+
+When it starts, SafeComms asks GitHub whether there is a newer release. If there is, it downloads it, checks its SHA-256 checksum, replaces its own file and starts again. When GitHub cannot be reached, it starts as usual.
+
+- Turn it off with `safecomms --no-update` or `SAFECOMMS_NO_UPDATE=1`.
+- `safecomms update` updates now and says the result.
 
 ## How it is protected
 
@@ -55,7 +65,7 @@ On the command line: `safecomms doctor` checks your terminal and network and say
 - Every session makes new keys with X25519 and ML-KEM-768 together. Both must be broken to read a session. Someone who learns the words later cannot read an earlier one.
 - Every message has its own key, and the old key is thrown away.
 - Text from the other side is cleaned before it is shown, so it cannot control your terminal.
-- Received files stay in memory until you write them with `/save`.
+- Received files stay in memory until you write them with `/save`. The only other thing SafeComms writes is its own program file, when it updates.
 
 The exact design is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -69,6 +79,7 @@ The exact design is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 - A compromised computer, or someone who watches the screen, defeats any encryption.
 - `/open` on a file leaves a dead `127.0.0.1` address in the browser history. On a link, the browser visits and remembers the site as usual.
 - `/save` writes a normal file that stays after the chat.
+- The update check shows GitHub your IP address, like any visit to its site. The checksum comes from the same release as the program, so an update is as trustworthy as this GitHub repository.
 - Memory can be written to disk by the operating system, for example when a laptop hibernates.
 
 ## Build it yourself

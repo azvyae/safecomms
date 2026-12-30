@@ -17,8 +17,8 @@ import (
 
 // Command is one parsed slash command.
 type Command struct {
-	Name string // send, open, save, burn or help
-	N    int    // with open and save
+	Name string // send, open, save, cancel, burn or help
+	N    int    // with open, save and cancel, where 0 means the one that is moving
 	Path string // with send and save
 }
 
@@ -27,6 +27,7 @@ var Help = []string{
 	"/send <file>          send a picture, a video or any other file",
 	"/open <number>        open a link or a received file in the browser",
 	"/save <number> [to]   write a received file to this computer",
+	"/cancel [number]      stop a file that is moving, yours or theirs",
 	"/burn                 end the chat on both sides",
 	"/help                 show this list",
 }
@@ -49,6 +50,11 @@ func Parse(line string) (Command, bool, error) {
 		}
 		c.Path = localPath(rest)
 		return c, true, nil
+	case "cancel":
+		if rest == "" {
+			return c, true, nil
+		}
+		fallthrough
 	case "open", "save":
 		num, path, _ := strings.Cut(rest, " ")
 		n, err := strconv.Atoi(strings.Trim(num, "[]"))
@@ -89,18 +95,20 @@ func localPath(p string) string {
 	return p
 }
 
-// Item is something with a number: a link or a received file.
+// Item is something with a number: a link, or a file of either side.
 type Item struct {
-	URL   string // of a link
-	File  session.File
-	Data  []byte
-	Ready bool // false while a file is on its way or when it failed
+	URL    string // of a link
+	File   session.File
+	Data   []byte
+	Ready  bool // a link, or a received file that is all here
+	Moving bool // a file on its way
 }
 
 // Items keeps the numbered links and files of one session, and shows them.
 type Items struct {
 	OpenURL func(string) error
 	list    []*Item
+	files   map[fileKey]int // the numbers of the files
 	viewer  *media.Viewer
 }
 
@@ -110,15 +118,93 @@ func (s *Items) Add(it *Item) int {
 	return len(s.list)
 }
 
-func (s *Items) get(n int) (*Item, error) {
+// fileKey names a file: both sides count from 1.
+type fileKey struct {
+	out bool
+	id  uint32
+}
+
+// Track keeps the item of a file event up to date and returns its number. The
+// first event of a file gives it the next one.
+func (s *Items) Track(e session.Event) int {
+	key := fileKey{e.File.Out, e.File.ID}
+	n := s.files[key]
+	if n == 0 {
+		n = s.Add(&Item{})
+		if s.files == nil {
+			s.files = map[fileKey]int{}
+		}
+		s.files[key] = n
+	}
+	it := s.list[n-1]
+	it.File = e.File
+	it.Moving = e.Kind == session.FileOffered || e.Kind == session.FileProgress
+	if e.Kind == session.FileCompleted && !e.File.Out {
+		it.Data, it.Ready = e.Data, true
+	}
+	return n
+}
+
+func (s *Items) at(n int) (*Item, error) {
 	if n < 1 || n > len(s.list) {
 		return nil, fmt.Errorf("there is nothing with the number %d", n)
 	}
-	it := s.list[n-1]
-	if !it.Ready {
-		return nil, fmt.Errorf("%s is not here", it.File.Name)
+	return s.list[n-1], nil
+}
+
+func (s *Items) get(n int) (*Item, error) {
+	it, err := s.at(n)
+	switch {
+	case err != nil:
+		return nil, err
+	case it.Ready:
+		return it, nil
+	case it.File.Out:
+		return nil, fmt.Errorf("%s is your own file", it.File.Name)
+	case it.Moving:
+		return nil, fmt.Errorf("%s is still arriving, wait for READY", it.File.Name)
 	}
-	return it, nil
+	return nil, fmt.Errorf("%s did not arrive", it.File.Name)
+}
+
+// Cancel stops file n with cancel, or with n 0 the only one that is moving.
+func (s *Items) Cancel(n int, cancel func(out bool, id uint32) error) error {
+	if n == 0 {
+		var moving []string
+		for i, it := range s.list {
+			if it.Moving {
+				n = i + 1
+				moving = append(moving, fmt.Sprintf("/cancel %d", n))
+			}
+		}
+		if len(moving) == 0 {
+			return errors.New("no file is moving")
+		}
+		if len(moving) > 1 {
+			return fmt.Errorf("%d files are moving, say which: %s", len(moving), strings.Join(moving, " or "))
+		}
+	}
+	it, err := s.at(n)
+	switch {
+	case err != nil:
+		return err
+	case it.URL != "":
+		return fmt.Errorf("number %d is a link, not a file", n)
+	case !it.Moving:
+		return fmt.Errorf("%s is not moving", it.File.Name)
+	}
+	return cancel(it.File.Out, it.File.ID)
+}
+
+// CancelledBy says who stopped a file, "you" or "them", or "" when it failed.
+func CancelledBy(err error) string {
+	switch {
+	case errors.Is(err, session.ErrByYou):
+		return "you"
+	case errors.Is(err, session.ErrByThem):
+		return "them"
+	}
+	return ""
 }
 
 // Open shows item n in the browser and returns the address.
@@ -154,5 +240,5 @@ func (s *Items) Close() {
 		s.viewer.Close()
 		s.viewer = nil
 	}
-	s.list = nil
+	s.list, s.files = nil, nil
 }

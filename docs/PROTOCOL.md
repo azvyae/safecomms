@@ -100,6 +100,7 @@ k_b2a     = okm("safecomms/v1/key/b2a", 32)
 c_a       = okm("safecomms/v1/confirm/a", 32)
 c_b       = okm("safecomms/v1/confirm/b", 32)
 seal      = okm("safecomms/v1/seal", 8)
+lanes     = okm("safecomms/v1/lanes", 32)        section 9
 
 confirm_a = 0x02 || HMAC-SHA256(c_a, th)      a sends after hello_b
 confirm_b = 0x02 || HMAC-SHA256(c_b, th)      b sends after a valid confirm_a
@@ -131,10 +132,14 @@ k          = HKDF-Expand(SHA-256, k, info = "safecomms/v1/ratchet", 32)     afte
 | `0x02` | `FILE_OFFER` | JSON `{"id":1,"name":"photo.jpg","size":123,"mime":"image/jpeg"}`; `id` counts up from 1 per sender |
 | `0x03` | `FILE_CHUNK` | `id` (4) || at most 16384 bytes |
 | `0x04` | `FILE_END` | `id` (4) || SHA-256 of the whole file (32) |
-| `0x05` | `FILE_CANCEL` | `id` (4); either side may send it. It stops every file with that id that is still moving, in both directions, and the receiver of the record answers with the same record once |
+| `0x05` | `FILE_CANCEL` | `id` (4); either side may send it. The side that cancels stops every moving file with that id, in both directions. The receiver of the record does the same and answers with the same record once if it dropped an incoming file |
 | `0x06` | `BURN` | empty; the receiver closes at once |
 | `0x07` | `PING` | empty, every 15 seconds of silence |
 | `0x08` | `PONG` | empty |
+| `0x09` | `LANE_OFFER` | lane number (1) || SDP offer, UTF-8 (section 9) |
+| `0x0A` | `LANE_ANSWER` | lane number (1) || SDP answer, UTF-8 |
+| `0x0B` | `LANE_READY` | empty; the first record each side sends on a lane |
+| `0x0C` | `FILE_PART` | `id` (4) || offset (8) || at most 16384 bytes; only on a lane |
 
 - `PING` goes out when nothing was sent, or nothing was received, for 15 seconds. No record for 45 seconds: close ("link lost").
 - An unknown record type is ignored. A body that does not fit its type, text that is not UTF-8 and a file id out of order are fatal.
@@ -147,5 +152,31 @@ k          = HKDF-Expand(SHA-256, k, info = "safecomms/v1/ratchet", 32)     afte
 
 - Received text is shown with every control character removed (no escape sequence from the other side ever reaches the terminal).
 - Only `http://` and `https://` links are ever opened.
-- Received files stay in memory. `/open` serves one from `127.0.0.1` on a random port under a random 128 bit path with `Cache-Control: no-store`; `/save` is the only thing that writes to disk, and only where the person says.
-- Nothing else touches the disk: no settings file, no log, no history.
+- Received files stay in memory. `/open` serves one from `127.0.0.1` on a random port under a random 128 bit path with `Cache-Control: no-store`; `/save` writes a file, and only where the person says.
+- Besides `/save`, only an update (section 10) writes to disk, and it replaces the program's own file. No settings file, no log, no history.
+
+## 9. Lanes (since 0.2.0)
+
+A file moves faster over several connections at once, each with its own congestion window. A lane is one more WebRTC peer connection between the same two peers, made after the session is open. Chat and every control record stay on the first data channel ("main").
+
+1. Right after the handshake peer `a` starts lanes 1 to 4. For each it makes a new peer connection with the settings of section 5, an ordered, reliable data channel `safecomms-lane-<n>`, gathers candidates as in section 5 and sends `LANE_OFFER` on main. `b` answers with `LANE_ANSWER` on main. No rendezvous is involved: the offers travel inside the encrypted session, so nobody else can add a lane.
+2. Each lane has its own record keys and runs the record layer of section 7 with its own counters:
+
+```
+k_lane(n, dir) = HKDF-Expand(SHA-256, lanes, info = "safecomms/v1/lane/" || n (1 byte) || dir, 32)     dir is "a2b" or "b2a"
+```
+
+3. When a lane's data channel opens, each side sends `LANE_READY` on it. A side may send on a lane once it has received `LANE_READY` there.
+4. A lane that is not ready 15 seconds after its offer, or whose connection closes, is dropped; the session goes on without it. A record on a lane that does not open is fatal for the whole session, as on main. A peer that does not know lanes ignores `LANE_OFFER` (unknown record types are ignored), so a newer program still talks to an older one, without lanes.
+5. Files. When the sender has at least one ready lane at the moment a file starts, it sends `FILE_OFFER` on main, then the file as `FILE_PART` records spread over the ready lanes (each lane kept under 1 MiB of buffered data), then `FILE_END` on main. Without a ready lane it uses `FILE_CHUNK` on main as before. One file uses one way from start to end.
+   - Every `FILE_PART` offset is a multiple of 16384 and every part except the last is 16384 bytes long. A part outside the offered size, or one whose place is already filled, is fatal.
+   - Parts arrive in any order. The file is complete when `FILE_END` has arrived and every byte is there; then the SHA-256 is checked.
+   - A `FILE_PART` for a file that was cancelled or has finished is dropped without error. One for an id not offered yet waits up to 45 seconds for its `FILE_OFFER` (the two travel on different connections), then is dropped.
+   - `FILE_CHUNK` and `FILE_PART` in one file, `FILE_PART` or `LANE_READY` on main, and any other record type on a lane are fatal.
+   - The sender counts a file as sent only when every lane has handed over its parts. The receiver cancels a file when a lane that carried parts of it is dropped.
+   - If a lane is dropped while a file is moving on it, the sender cancels that file with `FILE_CANCEL`.
+6. `FILE_CANCEL` works as in section 7 for both ways of sending. Either side may cancel a file that is moving, in either direction; it stops at once on both sides and the session stays open.
+
+## 10. Updates (since 0.2.0)
+
+At start, before anything else, the program asks `https://github.com/azvyae/safecomms/releases/latest` without following the redirect and reads the version from the `Location` header. If it is newer, it downloads `safecomms-<os>-<arch>[.exe]` and `checksums.txt` of that release, checks the SHA-256, replaces its own file and starts again. A failed check or download never blocks a start (3 seconds for the check). `SAFECOMMS_NO_UPDATE=1` or `--no-update` turns it off. This is the one time besides `/save` that the program writes to disk, and it sends nothing but the request itself.

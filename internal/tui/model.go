@@ -22,6 +22,7 @@ import (
 type Chat interface {
 	SendText(string) error
 	SendFile(string) error
+	Cancel(out bool, id uint32) error
 	Burn()
 	Events() <-chan session.Event
 	Path() string

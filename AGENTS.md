@@ -6,12 +6,13 @@ A command line chat for exactly two people: end to end encrypted, peer to peer, 
 
 | Path | Holds |
 | --- | --- |
-| `cmd/safecomms` | The program's entry: flags, `version`, `doctor`, `--plain` |
+| `cmd/safecomms` | The program's entry: flags, `version`, `update`, `doctor`, `--plain` |
 | `internal/words` | The 2048 word list, new passphrases, checking and completing words |
 | `internal/kex` | Keys from the passphrase, signal sealing, the session handshake, records |
 | `internal/rendezvous` | Client of the Worker's `/api/time` and `/api/channel/<id>` |
-| `internal/link` | The WebRTC data channel (pion), offer and answer |
-| `internal/session` | Text, files, burn, keepalive over a link |
+| `internal/link` | The WebRTC data channels (pion), main and lanes, offer and answer |
+| `internal/session` | Text, files, cancel, burn, keepalive over a link; lanes for files (`lanes.go`) |
+| `internal/update` | The check for a newer release, the download and the replacement of the program |
 | `internal/media` | Picture preview in the terminal, the in-memory viewer on 127.0.0.1, opening links |
 | `internal/tui` | The full screen interface (Bubble Tea) |
 | `internal/sigtest` | The rendezvous in Go, for tests only |
@@ -19,7 +20,8 @@ A command line chat for exactly two people: end to end encrypted, peer to peer, 
 
 ## Rules
 
-- Nothing is written to disk except by `/save`. No settings file, no log, no telemetry, no update check.
+- Nothing is written to disk except by `/save` and by an update, which replaces the program file. No settings file, no log, no telemetry.
+- At start the program checks GitHub releases for a newer version and installs it. `SAFECOMMS_NO_UPDATE=1` or `--no-update` turns that off. Tests never reach GitHub.
 - The passphrase never comes from a command line argument.
 - No relay and no TURN: if the two cannot reach each other directly, the session fails and says so.
 - Text from the other side is cleaned of control characters before it reaches the terminal.

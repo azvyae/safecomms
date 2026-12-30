@@ -56,14 +56,14 @@ func both(t *testing.T, p string, oa, ob Options) (a, b *Session, ea, eb error) 
 	return
 }
 
-// next returns the next event that is not progress.
+// next returns the next event that is not progress and not about lanes.
 func next(t *testing.T, s *Session, want Kind) Event {
 	t.Helper()
 	limit := time.After(20 * time.Second)
 	for {
 		select {
 		case e := <-s.Events():
-			if e.Kind == FileProgress && want != FileProgress {
+			if e.Kind != want && (e.Kind == FileProgress || e.Kind == LanesChanged) {
 				continue
 			}
 			if e.Kind != want {
@@ -256,15 +256,16 @@ func TestHostileRecords(t *testing.T) {
 		{kex.Text, make([]byte, MaxText+1)}, {kex.Text, []byte{0xff}},
 		{kex.FileOffer, []byte("{")}, {kex.FileOffer, []byte(`{"id":7,"name":"a","size":1}`)}, {kex.FileOffer, []byte(`{"id":1,"name":"a","size":-1}`)},
 		{kex.FileChunk, []byte{1, 2}}, {kex.FileChunk, make([]byte, 5+chunkSize)}, {kex.FileEnd, id(1)}, {kex.FileCancel, nil},
+		{kex.LaneOffer, nil}, {kex.LaneAnswer, []byte{1, 0xff}}, {kex.LaneReady, nil}, {kex.FilePart, make([]byte, 20)},
 	}
 	for _, r := range bad {
-		s := &Session{events: make(chan Event, 8), done: make(chan struct{}), wake: make(chan struct{}, 1), in: map[uint32]*inFile{}}
+		s := newSession(Options{Lanes: 4})
 		if err := s.handle(r.typ, r.body); err == nil {
 			t.Errorf("type %d with %d bytes was accepted", r.typ, len(r.body))
 		}
 	}
 
-	s := &Session{events: make(chan Event, 8), done: make(chan struct{}), wake: make(chan struct{}, 1), in: map[uint32]*inFile{}}
+	s := newSession(Options{Lanes: 4})
 	offered := func(id uint32, name string, size int64) {
 		b, _ := json.Marshal(offer{id, name, size, "text/html"})
 		if err := s.handle(kex.FileOffer, b); err != nil {
@@ -304,7 +305,7 @@ func TestHostileRecords(t *testing.T) {
 	offered(4, "a", 3)
 	s.handle(kex.FileCancel, id(4))
 	failed("a cancelled file")
-	for _, r := range []record{{kex.FileChunk, append(id(9), "abc"...)}, {kex.FileCancel, id(9)}, {0x77, nil}, {kex.Pong, nil}} {
+	for _, r := range []record{{kex.FileChunk, append(id(9), "abc"...)}, {kex.FileCancel, id(9)}, {0x77, nil}, {kex.Pong, nil}, {kex.LaneAnswer, []byte("\x01nobody asked")}, {kex.LaneOffer, []byte("\x09x")}} {
 		if err := s.handle(r.typ, r.body); err != nil || len(s.events) != 0 {
 			t.Error(r.typ, err)
 		}

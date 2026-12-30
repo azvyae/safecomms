@@ -28,7 +28,7 @@ type line struct {
 	at      time.Time
 	spans   []span // text
 	file    *session.File
-	number  int    // of a received file
+	number  int    // of a file
 	state   string // of a file
 	failed  bool
 	preview string
@@ -40,21 +40,17 @@ type line struct {
 type chatState struct {
 	conn    Chat
 	path    string
+	lanes   int
 	seal    [4]string
 	since   time.Time
 	now     time.Time
 	lines   []*line
-	files   map[fileKey]*line
+	files   map[int]*line // by number
 	items   Items
 	input   textinput.Model
 	scroll  int // lines up from the newest
 	asked   bool
 	burning bool
-}
-
-type fileKey struct {
-	out bool
-	id  uint32
 }
 
 type (
@@ -119,6 +115,8 @@ func (m *model) event(e session.Event) tea.Cmd {
 		m.message(lineThem, e.Text)
 	case session.FileOffered, session.FileProgress, session.FileCompleted, session.FileFailed:
 		return tea.Batch(m.fileEvent(e), waitEvent(c.conn))
+	case session.LanesChanged:
+		c.lanes = e.Lanes
 	case session.YouBurned:
 		m.end("YOU BURNED THE CHANNEL")
 		return nil
@@ -143,21 +141,18 @@ func (m *model) end(reason string) {
 
 func (m *model) fileEvent(e session.Event) tea.Cmd {
 	c := &m.chat
-	key := fileKey{e.File.Out, e.File.ID}
-	l := c.files[key]
+	n := c.items.Track(e)
+	l := c.files[n]
 	if l == nil {
-		l = &line{kind: lineThem}
+		l = &line{kind: lineThem, number: n}
 		if e.File.Out {
 			l.kind = lineYou
 		}
 		l.file = &e.File
-		if !e.File.Out {
-			l.number = c.items.Add(&Item{File: e.File})
-		}
 		if c.files == nil {
-			c.files = map[fileKey]*line{}
+			c.files = map[int]*line{}
 		}
-		c.files[key] = l
+		c.files[n] = l
 		m.add(l)
 	}
 	l.file, l.width = &e.File, 0
@@ -172,7 +167,9 @@ func (m *model) fileEvent(e session.Event) tea.Cmd {
 	switch e.Kind {
 	case session.FileFailed:
 		l.failed, l.state = true, "FAILED"
-		if e.Err != nil {
+		if by := CancelledBy(e.Err); by != "" {
+			l.state = "CANCELLED BY " + strings.ToUpper(by)
+		} else if e.Err != nil {
 			l.state += ": " + media.Clean(e.Err.Error())
 		}
 	case session.FileCompleted:
@@ -181,11 +178,12 @@ func (m *model) fileEvent(e session.Event) tea.Cmd {
 			return nil
 		}
 		l.state = fmt.Sprintf("READY  /open %d  /save %d", l.number, l.number)
-		it := c.items.list[l.number-1]
-		it.File, it.Data, it.Ready = e.File, e.Data, true
-		return m.preview(l, it)
+		return m.preview(l, c.items.list[n-1])
 	default:
 		l.state = fmt.Sprintf("%s %d%%", verb, percent)
+		if e.File.Rate > 0 {
+			l.state += "  " + media.Size(e.File.Rate) + "/s"
+		}
 	}
 	return nil
 }
@@ -296,6 +294,10 @@ func (m *model) enter() tea.Cmd {
 		if err := c.conn.SendFile(cmd.Path); err != nil {
 			m.say(lineError, err.Error())
 		}
+	case "cancel":
+		if err := c.items.Cancel(cmd.N, c.conn.Cancel); err != nil {
+			m.say(lineError, err.Error())
+		}
 	case "open":
 		address, err := c.items.Open(cmd.N)
 		if err != nil {
@@ -376,9 +378,13 @@ func (m *model) viewChat() string {
 	rule := t.dim.Render(strings.Repeat(t.rule, m.w))
 	since := c.now.Sub(c.since).Round(time.Second)
 	clock := fmt.Sprintf("%02d:%02d:%02d", int(since.Hours()), int(since.Minutes())%60, int(since.Seconds())%60)
+	path := strings.ToUpper(c.path)
+	if c.lanes > 0 {
+		path += fmt.Sprintf("  LANES %d", c.lanes)
+	}
 	lines := []string{
 		m.strip(),
-		spread(" "+t.strong.Render("CHANNEL OPEN")+t.muted.Render("  "+strings.ToUpper(c.path)), t.muted.Render(clock+" "), m.w),
+		spread(" "+t.strong.Render("CHANNEL OPEN")+t.muted.Render("  "+path), t.muted.Render(clock+" "), m.w),
 		spread(" "+t.muted.Render("SEAL  ")+t.amber.Render(strings.Join(c.seal[:], " ")), t.dim.Render("BOTH SIDES SEE THE SAME SEAL "), m.w),
 		rule,
 	}
@@ -390,7 +396,7 @@ func (m *model) viewChat() string {
 	for range height - len(shown) {
 		lines = append(lines, "")
 	}
-	status := t.muted.Render(" /send  /open  /save  /burn  /help")
+	status := t.muted.Render(" /send  /open  /save  /cancel  /burn  /help")
 	right := t.dim.Render("PGUP PGDN SCROLL ")
 	switch {
 	case c.burning:

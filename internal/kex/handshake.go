@@ -7,6 +7,7 @@ import (
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
+	"sync"
 
 	"github.com/azvyae/safecomms/internal/words"
 )
@@ -24,18 +25,47 @@ const (
 type Session struct {
 	Send, Recv *Cipher
 	SealWords  [4]string
+
+	mu    sync.Mutex
+	lanes [32]byte // secret of all lane keys, section 9
+	wiped bool
 }
 
-// Wipe overwrites both record keys.
+// Wipe overwrites both record keys and the lane secret.
 func (s *Session) Wipe() {
 	s.Send.Wipe()
 	s.Recv.Wipe()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.lanes[:])
+	s.wiped = true
+}
+
+// Lane gives the two ciphers of lane n. role is ours, "a" or "b". Use each lane
+// number once in a session: a second call starts the same keys again.
+func (s *Session) Lane(role string, n byte) (send, recv *Cipher) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.wiped {
+		return &Cipher{dead: true}, &Cipher{dead: true}
+	}
+	var a2b, b2a [32]byte
+	expand(a2b[:], s.lanes[:], "safecomms/v1/lane/"+string([]byte{n})+"a2b")
+	expand(b2a[:], s.lanes[:], "safecomms/v1/lane/"+string([]byte{n})+"b2a")
+	send, recv = NewCipher(a2b), NewCipher(b2a)
+	clear(a2b[:])
+	clear(b2a[:])
+	if role == "b" {
+		send, recv = recv, send
+	}
+	return send, recv
 }
 
 // secrets is everything derived from the transcript.
 type secrets struct {
 	a2b, b2a, ca, cb [32]byte
 	seal             [8]byte
+	lanes            [32]byte
 	th               [32]byte
 }
 
@@ -58,6 +88,7 @@ func newSecrets(psk []byte, channel string, helloA, helloB, x, kem []byte) *secr
 	expand(s.ca[:], prk, "safecomms/v1/confirm/a"+th)
 	expand(s.cb[:], prk, "safecomms/v1/confirm/b"+th)
 	expand(s.seal[:], prk, "safecomms/v1/seal"+th)
+	expand(s.lanes[:], prk, "safecomms/v1/lanes"+th)
 	clear(prk)
 	return s
 }
@@ -128,7 +159,7 @@ func (i *Initiator) HandleConfirm(confirmB []byte) (*Session, error) {
 	if i.sec == nil || !i.sec.check(i.sec.cb, confirmB) {
 		return nil, ErrTamper
 	}
-	return &Session{NewCipher(i.sec.a2b), NewCipher(i.sec.b2a), words.Seal(i.sec.seal)}, nil
+	return &Session{Send: NewCipher(i.sec.a2b), Recv: NewCipher(i.sec.b2a), SealWords: words.Seal(i.sec.seal), lanes: i.sec.lanes}, nil
 }
 
 // Wipe forgets everything the handshake holds.
@@ -187,7 +218,7 @@ func (r *Responder) HandleConfirm(confirmA []byte) ([]byte, *Session, error) {
 	if r.sec == nil || !r.sec.check(r.sec.ca, confirmA) {
 		return nil, nil, ErrTamper
 	}
-	s := &Session{NewCipher(r.sec.b2a), NewCipher(r.sec.a2b), words.Seal(r.sec.seal)}
+	s := &Session{Send: NewCipher(r.sec.b2a), Recv: NewCipher(r.sec.a2b), SealWords: words.Seal(r.sec.seal), lanes: r.sec.lanes}
 	return r.sec.confirm(r.sec.cb), s, nil
 }
 

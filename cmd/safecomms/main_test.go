@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/pion/stun/v4"
 
 	"github.com/azvyae/safecomms/internal/sigtest"
+	"github.com/azvyae/safecomms/internal/update"
 	"github.com/azvyae/safecomms/internal/words"
 )
 
@@ -36,6 +38,18 @@ func TestFlags(t *testing.T) {
 	}
 	if c, _ = parse([]string{"--stun", ""}, noEnv); c.stun != nil || c.server != defaultServer {
 		t.Errorf("%+v", c)
+	}
+	if c.lanes != 4 || c.noUpdate {
+		t.Errorf("%+v", c)
+	}
+	if c, _ = parse([]string{"--lanes", "0", "--no-update"}, noEnv); c.lanes != 0 || !c.noUpdate {
+		t.Errorf("%+v", c)
+	}
+	if c, _ = parse(nil, func(k string) string { return map[string]string{"SAFECOMMS_NO_UPDATE": "1"}[k] }); !c.noUpdate {
+		t.Error("SAFECOMMS_NO_UPDATE is ignored")
+	}
+	if _, err := parse([]string{"--lanes", "5"}, noEnv); err == nil {
+		t.Error("5 lanes were accepted")
 	}
 	if _, err := parse([]string{"--nope"}, noEnv); err == nil {
 		t.Error("an unknown option was accepted")
@@ -82,7 +96,7 @@ func TestPlain(t *testing.T) {
 	h := httptest.NewServer(&sigtest.Server{})
 	defer h.Close()
 	phrase, _ := words.New()
-	c := config{server: h.URL, loopback: true}
+	c := config{server: h.URL, loopback: true, lanes: 4}
 	type side struct {
 		in   *io.PipeWriter
 		out  *screen
@@ -116,12 +130,31 @@ func TestPlain(t *testing.T) {
 	rand.Read(data)
 	os.WriteFile(filepath.Join(dir, "my photo.jpg"), data, 0o600)
 	fmt.Fprintf(a.in, "/send \"%s\"\n", filepath.Join(dir, "my photo.jpg"))
+	a.out.wait(t, `\[sending\] 1 my photo.jpg 200000`)
+	b.out.wait(t, `\[receiving\] 2 my photo.jpg 200000`)
 	b.out.wait(t, `\[file\] 2 my photo.jpg 200000`)
 	a.out.wait(t, `\[sent\] my photo.jpg 200000`)
 	fmt.Fprintf(b.in, "/save 2 %s\n", dir)
 	b.out.wait(t, `\[saved\] .*my photo \(1\)\.jpg`)
 	if got, _ := os.ReadFile(filepath.Join(dir, "my photo (1).jpg")); !bytes.Equal(got, data) {
 		t.Error("the saved file differs")
+	}
+	big := filepath.Join(dir, "big.bin")
+	os.WriteFile(big, make([]byte, 100<<20), 0o600)
+	a.out.wait(t, `\[lanes\] 4`)
+	b.out.wait(t, `\[lanes\] 4`)
+	fmt.Fprintf(a.in, "/send %s\n", big)
+	b.out.wait(t, `\[receiving\] 3 big.bin 104857600`)
+	fmt.Fprintln(b.in, "/cancel")
+	b.out.wait(t, `\[cancelled\] 3 big.bin by you`)
+	a.out.wait(t, `\[cancelled\] 2 big.bin by them`)
+	fmt.Fprintln(b.in, "/cancel 3")
+	b.out.wait(t, `\[error\] big.bin is not moving`)
+	b.out.mu.Lock()
+	text := b.out.b.String()
+	b.out.mu.Unlock()
+	if strings.Index(text, "[lanes]") < strings.Index(text, "[open]") {
+		t.Error("[lanes] came before [open]")
 	}
 	fmt.Fprintln(b.in, "/what")
 	b.out.wait(t, `\[error\] there is no command /what.*`)
@@ -226,5 +259,81 @@ func TestRealSTUN(t *testing.T) {
 	t.Log(out.String())
 	if strings.Contains(out.String(), "FAIL") {
 		t.Error("no answer from the real STUN server")
+	}
+}
+
+func TestUpdateCommand(t *testing.T) {
+	old := version
+	defer func() { version = old }()
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/tag/v0.2.0", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r) // so an update always fails here
+	}))
+	defer h.Close()
+	path := filepath.Join(t.TempDir(), "safecomms")
+	os.WriteFile(path, []byte("old"), 0o700)
+	u := update.For(h.URL, path)
+	first := func() string {
+		var out bytes.Buffer
+		if code, stop := updateFirst(&out, u); code != 0 && stop {
+			t.Error("the start was blocked", code)
+		}
+		return out.String()
+	}
+	now := func(want int) string {
+		var out bytes.Buffer
+		if code := updateNow(&out, u); code != want {
+			t.Error("exit code", code)
+		}
+		return out.String()
+	}
+	doctorLine := func() string {
+		var out bytes.Buffer
+		checkVersion(func(state, format string, a ...any) { fmt.Fprintf(&out, state+" "+format, a...) }, u)
+		return out.String()
+	}
+
+	version = "0.1.0"
+	const failed = "SafeComms 0.2.0 is available, updating from 0.1.0...\nupdate to 0.2.0 failed: the server answered 404. Install again with the line on https://safecomms.azvya.dev\n"
+	if got := first(); got != failed {
+		t.Errorf("%q", got)
+	}
+	if got := now(1); got != failed {
+		t.Errorf("%q", got)
+	}
+	if got := doctorLine(); !strings.Contains(got, "SafeComms 0.2.0 is available") {
+		t.Error(got)
+	}
+	t.Run("restarted", func(t *testing.T) {
+		t.Setenv("SAFECOMMS_UPDATED", "1")
+		if got := first(); got != "" {
+			t.Error("checked again after an update:", got)
+		}
+	})
+	version = "0.2.0"
+	if got := first() + now(0) + doctorLine(); got != "SafeComms 0.2.0 is already the newest version.\nOK This is the newest version." {
+		t.Errorf("%q", got)
+	}
+	version = "dev"
+	if got := first(); got != "" {
+		t.Error(got)
+	}
+	now(1)
+	h.Close()
+	version = "0.1.0"
+	if got := first(); got != "" {
+		t.Error("a dead server is not worth a line:", got)
+	}
+	if got := now(1); !strings.Contains(got, "could not be looked up") {
+		t.Error(got)
+	}
+	if code, stop := updateFirst(io.Discard, nil); code != 0 || stop {
+		t.Error("updates that are off did something")
+	}
+	if data, _ := os.ReadFile(path); string(data) != "old" {
+		t.Error("the program changed")
 	}
 }
