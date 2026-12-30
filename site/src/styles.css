@@ -646,8 +646,10 @@ input:focus-visible + label {
 
 /* One session */
 .steps h2 {
-    margin-bottom: clamp(2rem, 4vw, 3.5rem);
     max-width: 14em;
+}
+.steps h2 + p {
+    margin-block: 1rem clamp(2rem, 4vw, 3.5rem);
 }
 .steps li .wrap {
     display: grid;
@@ -746,6 +748,10 @@ input:focus-visible + label {
 }
 .orders dt {
     color: var(--signal);
+}
+.orders .also {
+    color: var(--quiet);
+    display: block;
 }
 
 /* The record on paper */

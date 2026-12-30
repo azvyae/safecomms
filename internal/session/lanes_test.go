@@ -233,7 +233,7 @@ func TestBadPartIsFatal(t *testing.T) {
 	m, _ := ln.send.Seal(kex.FilePart, part(1, 100, chunkSize))
 	ln.l.Send(m)
 	next(t, b, FileOffered)
-	if e := next(t, b, LinkLost); !errors.Is(e.Err, errBadRecord) {
+	if e := next(t, b, LinkLost); !errors.Is(e.Err, ErrBadRecord) {
 		t.Error(e.Err)
 	}
 	next(t, a, LinkLost)

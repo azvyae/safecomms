@@ -8,7 +8,7 @@ The site of SafeComms at safecomms.azvya.dev and the Worker that introduces two 
 | --- | --- |
 | `src/copy.ts` | Every sentence, per slot, in `id` and `en`. `FIXED` holds the English words both languages share: the banner and the drawn program |
 | `src/releases.ts` | Release file names, install commands, addresses. The Worker reads it too |
-| `src/help.ts` | The help entries in order: exact messages and commands. Their words are in `copy.ts` under the same key |
+| `src/help.ts` | The help entries in order: exact messages and commands, and the chat commands of the home page. Their words are in `copy.ts` under the same key |
 | `src/page.ts`, `src/demo.ts`, `src/diagram.ts`, `src/photo.ts` | The pages; the drawn session (its still frame); the security diagram; the photo in the session, drawn in code |
 | `src/main.js`, `src/demo.js` | Picks the visitor's system, copies commands; the session's GSAP timeline, loaded after the page stands |
 | `src/worker.ts`, `src/rendezvous.ts` | Routes and the `Channel` Durable Object; the pairing rules, which know nothing about Workers |

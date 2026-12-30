@@ -27,8 +27,6 @@ const (
 	partRoom = partHead + chunkSize + 1024
 )
 
-var errLaneBroke = errors.New("one of the connections broke")
-
 type lane struct {
 	n          byte
 	l          *link.Link
@@ -45,7 +43,7 @@ func (ln *lane) close() {
 // ignored: a second offer would start the keys of that lane again.
 func (s *Session) takeLane(typ byte, body []byte) error {
 	if len(body) < 2 || !utf8.Valid(body[1:]) {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	n, sdp := body[0], string(body[1:])
 	if n < 1 || int(n) > s.opts.Lanes || (typ == kex.LaneOffer) != (s.role == "b") {
@@ -104,7 +102,7 @@ func (s *Session) runLane(n byte, offer string) {
 	s.inMu.Lock()
 	for _, f := range s.in {
 		if f.via[n] { // more of it may be lost with the lane
-			s.refuse(f, errLaneBroke)
+			s.refuse(f, ErrLaneBroken)
 		}
 	}
 	s.inMu.Unlock()
@@ -170,7 +168,7 @@ func (s *Session) openLane(n byte, offer string) *lane {
 		}
 		typ, _, err := ln.recv.Open(m)
 		if err == nil && typ != kex.LaneReady {
-			err = errBadRecord
+			err = ErrBadRecord
 		}
 		if err != nil {
 			s.lost(err)
@@ -205,7 +203,7 @@ func (s *Session) readLane(ln *lane) error {
 				return err
 			}
 		case typ < kex.FilePart: // these belong on main
-			return errBadRecord
+			return ErrBadRecord
 		}
 	}
 }
@@ -213,7 +211,7 @@ func (s *Session) readLane(ln *lane) error {
 // takePart puts one FILE_PART in its place.
 func (s *Session) takePart(lane byte, body []byte) error {
 	if len(body) <= partHead || len(body) > partHead+chunkSize {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	n, off, part := binary.BigEndian.Uint32(body), binary.BigEndian.Uint64(body[4:]), body[partHead:]
 	if !s.waitOffer(n) {
@@ -227,14 +225,14 @@ func (s *Session) takePart(lane byte, body []byte) error {
 	}
 	size := uint64(f.Size)
 	if f.chunks || off%chunkSize != 0 || off >= size || uint64(len(part)) != min(chunkSize, size-off) {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	if f.filled == nil {
 		f.filled = make([]uint64, (size/chunkSize)/64+1)
 	}
 	word, bit := off/chunkSize/64, uint64(1)<<(off/chunkSize%64)
 	if f.filled[word]&bit != 0 {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	f.filled[word] |= bit
 	f.via[lane] = true
@@ -297,7 +295,7 @@ func (s *Session) sendLanes(f *outFile, lanes []*lane) {
 		// It is sent only when the other side has it: a lane can still break.
 		for _, ln := range lanes {
 			if ln.l.Drain(f.stop) != nil {
-				f.halt(errLaneBroke)
+				f.halt(ErrLaneBroken)
 			}
 		}
 	}
@@ -316,7 +314,7 @@ func (s *Session) sendParts(f *outFile, ln *lane, next *int64) error {
 		case errors.Is(err, link.ErrStopped):
 			return nil
 		case err != nil:
-			return errLaneBroke
+			return ErrLaneBroken
 		}
 		f.mu.Lock()
 		off := *next
@@ -329,7 +327,7 @@ func (s *Session) sendParts(f *outFile, ln *lane, next *int64) error {
 		binary.BigEndian.PutUint64(body[4:], uint64(off))
 		if _, err := io.ReadFull(f.f, body[partHead:]); err != nil {
 			f.mu.Unlock()
-			return errUnreadable
+			return ErrChanged
 		}
 		f.hash.Write(body[partHead:])
 		*next = off + int64(len(body)-partHead)
@@ -337,7 +335,7 @@ func (s *Session) sendParts(f *outFile, ln *lane, next *int64) error {
 
 		m, err := ln.send.Seal(kex.FilePart, body)
 		if err != nil || ln.l.Send(m) != nil {
-			return errLaneBroke
+			return ErrLaneBroken
 		}
 		f.mu.Lock()
 		f.Done += int64(len(body) - partHead)

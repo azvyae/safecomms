@@ -13,6 +13,8 @@ All labels are ASCII byte strings. `||` joins bytes. Integers are big endian. "C
 ## 2. Passphrase
 
 - 16 words from the BIP39 English list (2048 words, the first four letters of each word are unique), chosen with `crypto/rand`. 16 × 11 = 176 bits.
+- Since 0.3.0 there is a second list, Indonesian (2048 words, the same rules: lower case a to z, unique first four letters). A passphrase is 16 words that are all in one list. If all 16 are in both lists, either reading gives the same string, so nothing changes. The two sides may show different interface languages; they only have to type the same words.
+- The seal words of section 6 come from the list the passphrase is in.
 - Normal form: lower case, split on any white space, joined with one space. Anything that is not exactly 16 list words is refused before any network use.
 - The passphrase is never accepted as a command line argument and never written anywhere. `SAFECOMMS_PASSPHRASE` is read only in `--plain` mode, for tests.
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"html"
 	"io"
 	"log"
@@ -16,9 +15,20 @@ import (
 	"time"
 )
 
+// ViewerError means that the viewer could not start.
+type ViewerError struct{ Err error }
+
+func (e *ViewerError) Error() string { return "the viewer could not start: " + e.Err.Error() }
+
+func (e *ViewerError) Unwrap() error { return e.Err }
+
+// PageText is what the pages of the viewer say, in the language Lang ("en").
+type PageText struct{ Lang, Download, Note string }
+
 // Viewer shows received files in the browser, from memory, on 127.0.0.1 only.
 type Viewer struct {
 	host  string
+	text  PageText
 	srv   *http.Server
 	mu    sync.Mutex
 	files map[string]viewed
@@ -30,12 +40,12 @@ type viewed struct {
 }
 
 // NewViewer starts the viewer on a random port.
-func NewViewer() (*Viewer, error) {
+func NewViewer(text PageText) (*Viewer, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return nil, fmt.Errorf("the viewer could not start: %w", err)
+		return nil, &ViewerError{err}
 	}
-	v := &Viewer{host: ln.Addr().String(), files: map[string]viewed{}}
+	v := &Viewer{host: ln.Addr().String(), text: text, files: map[string]viewed{}}
 	v.srv = &http.Server{Handler: v, ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	go v.srv.Serve(ln)
 	return v, nil
@@ -104,13 +114,13 @@ func (v *Viewer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(f.data))
 	case ok && rest == "" && strings.HasSuffix(r.URL.Path, "/"):
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, f.page())
+		io.WriteString(w, f.page(v.text))
 	default:
 		http.Error(w, "nothing here", http.StatusNotFound)
 	}
 }
 
-func (f viewed) page() string {
+func (f viewed) page(t PageText) string {
 	name := html.EscapeString(f.name)
 	var body string
 	switch kind, _, _ := strings.Cut(f.mime, "/"); kind {
@@ -121,11 +131,11 @@ func (f viewed) page() string {
 	case "audio":
 		body = `<audio src="raw" controls></audio>`
 	default:
-		body = `<a href="raw" download="` + name + `">Download ` + name + ` (` + Size(int64(len(f.data))) + `)</a>`
+		body = `<a href="raw" download="` + name + `">` + html.EscapeString(t.Download) + ` ` + name + ` (` + Size(int64(len(f.data))) + `)</a>`
 	}
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SafeComms</title><style>
+	return `<!doctype html><html lang="` + t.Lang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SafeComms</title><style>
 html,body{height:100%;margin:0;background:#080808;color:#d8d8d8;font:15px ui-monospace,Consolas,monospace}
 body{display:grid;grid-template-rows:auto 1fr auto;place-items:center;gap:12px;padding:12px;box-sizing:border-box}
 img,video{max-width:100%;max-height:calc(100vh - 90px)}a{color:#ffb000}p{margin:0;color:#8a8a8a;overflow-wrap:anywhere}
-</style></head><body><p>` + name + `</p>` + body + `<p>From memory. Gone when the chat ends.</p></body></html>`
+</style></head><body><p>` + name + `</p>` + body + `<p>` + html.EscapeString(t.Note) + `</p></body></html>`
 }

@@ -4,6 +4,8 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+env:
+  SAFECOMMS_LANG: en
 jobs:
   release:
     runs-on: ubuntu-latest

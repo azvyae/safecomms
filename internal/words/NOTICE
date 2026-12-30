@@ -1,0 +1,18 @@
+english.txt
+  The BIP39 English word list, MIT licence, from
+  https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt
+
+indonesian.txt
+  Picked by hand for SafeComms from candidates that were made of two sources:
+
+  - "FrequencyWords" by Hermit Dave, content/2018/id/id_50k.txt, made from the
+    OpenSubtitles2018 corpus of OPUS (http://opus.nlpl.eu/OpenSubtitles2018.php).
+    https://github.com/hermitdave/FrequencyWords
+    Content licence: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+    Changed: only words that also are in the dictionary list were candidates,
+    then 2048 words were selected, added and removed by hand, and the counts left out.
+  - "Indonesian wordlist" by geovedi, public domain.
+    https://github.com/geovedi/indonesian-wordlist
+
+  indonesian.txt is available under CC BY-SA 4.0. The rest of SafeComms keeps
+  its own licence.

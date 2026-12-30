@@ -21,6 +21,7 @@ import (
 	"github.com/azvyae/safecomms/internal/kex"
 	"github.com/azvyae/safecomms/internal/link"
 	"github.com/azvyae/safecomms/internal/media"
+	"github.com/azvyae/safecomms/internal/words"
 )
 
 // Limits of the protocol and of this program.
@@ -29,7 +30,8 @@ const (
 	MaxFile = 256 << 20
 
 	chunkSize = 16384
-	maxHeld   = 512 << 20 // all received files of a session together
+	// MaxHeld is for all received files of a session together.
+	MaxHeld = 512 << 20
 )
 
 // Kind says what an Event is.
@@ -70,11 +72,66 @@ type Event struct {
 	Lanes int
 }
 
-// The errors of a cancelled file.
+// Why a file stopped: Event.Err of FileFailed.
 var (
-	ErrByYou  = errors.New("you cancelled it")
-	ErrByThem = errors.New("the other side cancelled it")
+	ErrByYou      = errors.New("you cancelled it")
+	ErrByThem     = errors.New("the other side cancelled it")
+	ErrChanged    = errors.New("the file changed or could not be read")
+	ErrOverLimit  = fmt.Errorf("it is bigger than %s", media.Size(MaxFile))
+	ErrMemory     = fmt.Errorf("the files of this session would take more than %s of memory", media.Size(MaxHeld))
+	ErrExtraData  = errors.New("more data came than was offered")
+	ErrDamaged    = errors.New("it arrived damaged")
+	ErrLaneBroken = errors.New("one of the connections broke")
 )
+
+// Why the link was lost: Event.Err of LinkLost, or kex.ErrTamper.
+var (
+	ErrSilent    = errors.New("nothing came from the other side for too long")
+	ErrBroken    = errors.New("the connection to the other side broke")
+	ErrBadRecord = errors.New("the other side sent something that breaks the protocol")
+)
+
+// Why something could not be sent.
+var (
+	ErrEnded    = errors.New("the channel is closed")
+	ErrNotText  = errors.New("this message is not valid text")
+	ErrLongText = errors.New("this message is too long") // in a LongTextError
+
+	ErrNoFile     = errors.New("there is no such file") // these are in a FileError
+	ErrNotFile    = errors.New("it is not a file")
+	ErrTooBig     = errors.New("it is too big")
+	ErrUnreadable = errors.New("it cannot be read")
+)
+
+// LongTextError is a message over MaxText.
+type LongTextError struct{ Size int }
+
+func (e *LongTextError) Error() string {
+	return fmt.Sprintf("this message is too long: %d bytes, the limit is %d", e.Size, MaxText)
+}
+
+func (e *LongTextError) Unwrap() error { return ErrLongText }
+
+// FileError is a file that SendFile does not take.
+type FileError struct {
+	Why  error  // ErrNoFile, ErrNotFile, ErrTooBig or ErrUnreadable
+	Name string // the whole path with ErrNoFile
+	Size int64  // with ErrTooBig
+}
+
+func (e *FileError) Error() string {
+	switch e.Why {
+	case ErrNoFile:
+		return "there is no file at " + e.Name
+	case ErrNotFile:
+		return e.Name + " is not a file"
+	case ErrTooBig:
+		return fmt.Sprintf("%s is too big: %s, the limit is %s", e.Name, media.Size(e.Size), media.Size(MaxFile))
+	}
+	return e.Name + " cannot be read"
+}
+
+func (e *FileError) Unwrap() error { return e.Why }
 
 type offer struct {
 	ID   uint32 `json:"id"`
@@ -203,7 +260,7 @@ type Session struct {
 
 func start(l *link.Link, ks *kex.Session, role string, opts Options) *Session {
 	s := newSession(opts)
-	s.l, s.ks, s.role, s.seal, s.path = l, ks, role, ks.SealWords, l.Path()
+	s.l, s.ks, s.role, s.seal, s.path = l, ks, role, words.Seal(opts.List, ks.Seal), l.Path()
 	go s.read()
 	go s.write()
 	go s.keepalive()
@@ -237,7 +294,10 @@ func newSession(opts Options) *Session {
 	return s
 }
 
-// Seal is the four words both sides see.
+// List is the word list the passphrase is in.
+func (s *Session) List() words.List { return s.opts.List }
+
+// Seal is the four words both sides see, from the list of the passphrase.
 func (s *Session) Seal() [4]string { return s.seal }
 
 // Path says how the two sides are connected.
@@ -246,8 +306,6 @@ func (s *Session) Path() string { return s.path }
 // Events delivers everything that happens. Keep reading it: a full channel
 // slows the other side down. The last event is YouBurned, PeerBurned or LinkLost.
 func (s *Session) Events() <-chan Event { return s.events }
-
-var errEnded = errors.New("the channel is closed")
 
 func (s *Session) ended() bool {
 	select {
@@ -261,13 +319,13 @@ func (s *Session) ended() bool {
 // SendText sends one message.
 func (s *Session) SendText(text string) error {
 	if len(text) > MaxText {
-		return fmt.Errorf("this message is too long: %d bytes, the limit is %d", len(text), MaxText)
+		return &LongTextError{len(text)}
 	}
 	if !utf8.ValidString(text) {
-		return errors.New("this message is not valid text")
+		return ErrNotText
 	}
 	if s.ended() {
-		return errEnded
+		return ErrEnded
 	}
 	s.push(kex.Text, []byte(text))
 	return nil
@@ -284,28 +342,28 @@ func (s *Session) push(typ byte, body []byte) {
 // SendFile queues a file. Files go one after another. Progress comes as events.
 func (s *Session) SendFile(path string) error {
 	if s.ended() {
-		return errEnded
+		return ErrEnded
 	}
 	name := filepath.Base(path)
 	st, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("there is no file at %s", path)
+		return &FileError{Why: ErrNoFile, Name: path}
 	}
 	if !st.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a file", name)
+		return &FileError{Why: ErrNotFile, Name: name}
 	}
 	if st.Size() > MaxFile {
-		return fmt.Errorf("%s is too big: %s, the limit is %s", name, media.Size(st.Size()), media.Size(MaxFile))
+		return &FileError{Why: ErrTooBig, Name: name, Size: st.Size()}
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("%s cannot be read", name)
+		return &FileError{Why: ErrUnreadable, Name: name}
 	}
 	head := make([]byte, 512)
 	n, err := f.ReadAt(head, 0)
 	if err != nil && err != io.EOF {
 		f.Close()
-		return fmt.Errorf("%s cannot be read", name)
+		return &FileError{Why: ErrUnreadable, Name: name}
 	}
 	head = head[:n]
 	s.mu.Lock()
@@ -326,7 +384,7 @@ func (s *Session) SendFile(path string) error {
 // left alone.
 func (s *Session) Cancel(out bool, n uint32) error {
 	if s.ended() {
-		return errEnded
+		return ErrEnded
 	}
 	go func() { // because of inMu
 		s.inMu.Lock()
@@ -435,7 +493,7 @@ func (s *Session) keepalive() {
 		}
 		in, out := time.Since(time.Unix(0, s.lastIn.Load())), time.Since(time.Unix(0, s.lastOut.Load()))
 		if in > s.dead {
-			s.lost(errors.New("nothing came from the other side for too long"))
+			s.lost(ErrSilent)
 			return
 		}
 		if (in >= s.silence || out >= s.silence) && time.Since(pinged) >= s.silence {
@@ -520,7 +578,7 @@ func (s *Session) send(typ byte, body []byte) bool {
 	}
 	if err != nil {
 		// The reader may still find a BURN that came before the end.
-		time.AfterFunc(time.Second, func() { s.lost(errors.New("the connection to the other side broke")) })
+		time.AfterFunc(time.Second, func() { s.lost(ErrBroken) })
 		return false
 	}
 	s.lastOut.Store(time.Now().UnixNano())
@@ -536,7 +594,7 @@ func (s *Session) sendChunk(f *outFile) bool {
 	if f.Done < f.Size {
 		body := append(id(f.ID), make([]byte, min(chunkSize, f.Size-f.Done))...)
 		if _, err := io.ReadFull(f.f, body[4:]); err != nil {
-			s.fail(f, errUnreadable)
+			s.fail(f, ErrChanged)
 			return true
 		}
 		f.hash.Write(body[4:])
@@ -555,8 +613,6 @@ func (s *Session) sendChunk(f *outFile) bool {
 	s.finish(f, nil)
 	return true
 }
-
-var errUnreadable = errors.New("the file changed or could not be read")
 
 // fail ends files[0] for a reason of this side and tells the other one.
 func (s *Session) fail(f *outFile, why error) {
@@ -598,7 +654,7 @@ func (s *Session) read() {
 	for {
 		m, err := s.l.Recv()
 		if err != nil {
-			s.lost(errors.New("the connection to the other side broke"))
+			s.lost(ErrBroken)
 			return
 		}
 		typ, body, err := s.ks.Recv.Open(m)
@@ -618,13 +674,11 @@ func (s *Session) read() {
 	}
 }
 
-var errBadRecord = errors.New("the other side sent something that breaks the protocol")
-
 func (s *Session) handle(typ byte, body []byte) error {
 	switch typ {
 	case kex.Text:
 		if len(body) > MaxText || !utf8.Valid(body) {
-			return errBadRecord
+			return ErrBadRecord
 		}
 		s.emit(Event{Kind: Text, Text: string(body)})
 	case kex.Ping:
@@ -636,23 +690,23 @@ func (s *Session) handle(typ byte, body []byte) error {
 		return s.takeOffer(body)
 	case kex.FileChunk:
 		if len(body) < 4 || len(body) > 4+chunkSize {
-			return errBadRecord
+			return ErrBadRecord
 		}
 		return s.takeChunk(binary.BigEndian.Uint32(body), body[4:])
 	case kex.FileEnd:
 		if len(body) != 4+sha256.Size {
-			return errBadRecord
+			return ErrBadRecord
 		}
 		return s.takeEnd(binary.BigEndian.Uint32(body), body[4:])
 	case kex.FileCancel:
 		if len(body) != 4 {
-			return errBadRecord
+			return ErrBadRecord
 		}
 		s.takeCancel(binary.BigEndian.Uint32(body))
 	case kex.LaneOffer, kex.LaneAnswer:
 		return s.takeLane(typ, body)
 	case kex.LaneReady, kex.FilePart: // only on a lane
-		return errBadRecord
+		return ErrBadRecord
 	}
 	// PONG only shows that the other side is there. Unknown types are left for later versions.
 	return nil
@@ -661,12 +715,12 @@ func (s *Session) handle(typ byte, body []byte) error {
 func (s *Session) takeOffer(body []byte) error {
 	var o offer
 	if json.Unmarshal(body, &o) != nil || o.Size < 0 {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	s.inMu.Lock()
 	defer s.inMu.Unlock()
 	if s.in == nil || o.ID != s.last+1 {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	s.last = o.ID
 	defer func() { // lanes may hold parts of this file already
@@ -676,11 +730,11 @@ func (s *Session) takeOffer(body []byte) error {
 	f := &inFile{File: File{ID: o.ID, Name: media.CleanName(o.Name), Size: o.Size, MIME: "application/octet-stream"}, hash: sha256.New()}
 	s.emit(Event{Kind: FileOffered, File: f.File})
 	if o.Size > MaxFile {
-		s.refuse(f, fmt.Errorf("it is bigger than %s", media.Size(MaxFile)))
+		s.refuse(f, ErrOverLimit)
 		return nil
 	}
-	if s.held+o.Size > maxHeld {
-		s.refuse(f, fmt.Errorf("the files of this session would take more than %s of memory", media.Size(maxHeld)))
+	if s.held+o.Size > MaxHeld {
+		s.refuse(f, ErrMemory)
 		return nil
 	}
 	s.held += o.Size
@@ -713,11 +767,11 @@ func (s *Session) takeChunk(n uint32, b []byte) error {
 		return nil
 	}
 	if f.filled != nil || f.sum != nil {
-		return errBadRecord // one file uses one way, and nothing follows FILE_END
+		return ErrBadRecord // one file uses one way, and nothing follows FILE_END
 	}
 	f.chunks = true
 	if f.Done+int64(len(b)) > f.Size {
-		s.refuse(f, errors.New("more data came than was offered"))
+		s.refuse(f, ErrExtraData)
 		return nil
 	}
 	copy(f.data[f.Done:], b)
@@ -737,7 +791,7 @@ func (s *Session) takeEnd(n uint32, sum []byte) error {
 		return nil
 	}
 	if f.sum != nil {
-		return errBadRecord
+		return ErrBadRecord
 	}
 	f.sum = bytes.Clone(sum)
 	// Parts may still be on their way on the lanes. Chunks came before this.
@@ -750,7 +804,7 @@ func (s *Session) takeEnd(n uint32, sum []byte) error {
 // complete checks a file that has everything it will get. Hold inMu.
 func (s *Session) complete(f *inFile) {
 	if f.Done != f.Size || !bytes.Equal(f.hash.Sum(nil), f.sum) {
-		s.drop(f, errors.New("it arrived damaged"))
+		s.drop(f, ErrDamaged)
 		return
 	}
 	delete(s.in, f.ID)

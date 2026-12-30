@@ -8,8 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"sync"
-
-	"github.com/azvyae/safecomms/internal/words"
 )
 
 const (
@@ -24,7 +22,7 @@ const (
 // Session is the result of a finished handshake.
 type Session struct {
 	Send, Recv *Cipher
-	SealWords  [4]string
+	Seal       [8]byte // section 6: the seal words are made of it
 
 	mu    sync.Mutex
 	lanes [32]byte // secret of all lane keys, section 9
@@ -159,7 +157,7 @@ func (i *Initiator) HandleConfirm(confirmB []byte) (*Session, error) {
 	if i.sec == nil || !i.sec.check(i.sec.cb, confirmB) {
 		return nil, ErrTamper
 	}
-	return &Session{Send: NewCipher(i.sec.a2b), Recv: NewCipher(i.sec.b2a), SealWords: words.Seal(i.sec.seal), lanes: i.sec.lanes}, nil
+	return &Session{Send: NewCipher(i.sec.a2b), Recv: NewCipher(i.sec.b2a), Seal: i.sec.seal, lanes: i.sec.lanes}, nil
 }
 
 // Wipe forgets everything the handshake holds.
@@ -218,7 +216,7 @@ func (r *Responder) HandleConfirm(confirmA []byte) ([]byte, *Session, error) {
 	if r.sec == nil || !r.sec.check(r.sec.ca, confirmA) {
 		return nil, nil, ErrTamper
 	}
-	s := &Session{Send: NewCipher(r.sec.b2a), Recv: NewCipher(r.sec.a2b), SealWords: words.Seal(r.sec.seal), lanes: r.sec.lanes}
+	s := &Session{Send: NewCipher(r.sec.b2a), Recv: NewCipher(r.sec.a2b), Seal: r.sec.seal, lanes: r.sec.lanes}
 	return r.sec.confirm(r.sec.cb), s, nil
 }
 

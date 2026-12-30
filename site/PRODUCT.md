@@ -33,6 +33,7 @@ Words are shared in person or on a call. Both sides open a terminal (cmd, PowerS
 - Direct WebRTC data channel; sessions fail on networks that block it. No relay on purpose.
 - X25519 with ML-KEM-768 (FIPS 203), a key from the words by Argon2id, ChaCha20-Poly1305 records with a key that moves after every message.
 - Text and files up to 256 MiB, previews in the terminal, `/open` from memory, `/save` to disk, `/cancel` to stop one that is moving. Up to four extra direct connections carry files.
+- English and Bahasa Indonesia since 0.3.0: `L` on the home screen, `--lang` or `SAFECOMMS_LANG`, else the system language, never saved. Chat commands have names in both languages and all work in either. Two lists of 2048 words; the 16 words come from one of them.
 - Updates itself from GitHub releases at start, checked by SHA-256, off with `--no-update` or `SAFECOMMS_NO_UPDATE=1`. This and `/save` are the only writes to disk.
 - The rendezvous sees two IP addresses and a daily channel name. It stores and logs nothing.
 - Undecided: code signing and an outside audit. Neither exists today and the site says so.

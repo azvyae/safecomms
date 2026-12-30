@@ -27,7 +27,7 @@ func server(t *testing.T, wait time.Duration) string {
 }
 
 func phrase(t *testing.T) string {
-	p, err := words.New()
+	p, err := words.New(words.English)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +152,31 @@ func TestConversation(t *testing.T) {
 	}
 }
 
+func TestIndonesianPassphrase(t *testing.T) {
+	p, err := words.New(words.Indonesian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The interface of b is in English. The words decide.
+	a, b, ea, eb := both(t, p, Options{List: words.Indonesian}, Options{List: words.English})
+	if ea != nil || eb != nil {
+		t.Fatal(ea, eb)
+	}
+	defer a.Burn()
+	if a.Seal() != b.Seal() || a.List() != words.Indonesian || b.List() != words.Indonesian {
+		t.Error(a.Seal(), b.Seal(), a.List(), b.List())
+	}
+	for _, w := range b.Seal() {
+		if !words.Has(words.Indonesian, w) {
+			t.Errorf("%q is not an Indonesian seal word", w)
+		}
+	}
+	a.SendText("halo")
+	if e := next(t, b, Text); e.Text != "halo" {
+		t.Error(e.Text)
+	}
+}
+
 func TestSendFileRefused(t *testing.T) {
 	a, _ := pair(t, Options{}, Options{})
 	dir := t.TempDir()
@@ -159,9 +184,9 @@ func TestSendFileRefused(t *testing.T) {
 	f, _ := os.Create(big)
 	f.Truncate(MaxFile + 1)
 	f.Close()
-	for _, p := range []string{dir, big, filepath.Join(dir, "none")} {
-		if a.SendFile(p) == nil {
-			t.Errorf("%s was accepted", p)
+	for p, why := range map[string]error{dir: ErrNotFile, big: ErrTooBig, filepath.Join(dir, "none"): ErrNoFile} {
+		if err := a.SendFile(p); !errors.Is(err, why) {
+			t.Errorf("%s: %v", p, err)
 		}
 	}
 }
@@ -177,8 +202,10 @@ func TestDifferentKeys(t *testing.T) {
 		if !errors.Is(ea, kex.ErrTamper) && !errors.Is(eb, kex.ErrTamper) {
 			t.Errorf("%s: %v and %v", name, ea, eb)
 		}
-		if Hint(ea) == "" || Hint(eb) == "" {
-			t.Errorf("%s: no hint for %v or %v", name, ea, eb)
+		for _, err := range []error{ea, eb} { // the interface has advice for these
+			if !errors.Is(err, kex.ErrTamper) && !errors.Is(err, ErrStopped) && !errors.Is(err, rendezvous.ErrLeft) {
+				t.Errorf("%s: %v", name, err)
+			}
 		}
 	}
 }

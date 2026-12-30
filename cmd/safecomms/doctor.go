@@ -18,6 +18,7 @@ import (
 	"github.com/pion/stun/v4"
 	"golang.org/x/term"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/rendezvous"
 	"github.com/azvyae/safecomms/internal/update"
 )
@@ -29,120 +30,130 @@ var natServers = [3]string{"stun.cloudflare.com:3478", "stun.cloudflare.com:53",
 // doctor prints the checklist. It returns 1 when something failed.
 func doctor(out io.Writer, c config) int {
 	code := 0
-	say := func(state, format string, a ...any) {
-		if state == "FAIL" {
+	l := c.lang
+	say := func(state state, format string, a ...any) {
+		if state == bad {
 			code = 1
 		}
-		fmt.Fprintf(out, "%-4s  %s\n", state, fmt.Sprintf(format, a...))
+		fmt.Fprintf(out, "%-6s%s\n", [...]string{l.DocOK, l.DocWarn, l.DocFail}[state], fmt.Sprintf(format, a...))
 	}
-	say("OK", "This is SafeComms %s on %s/%s.", version, runtime.GOOS, runtime.GOARCH)
-	checkVersion(say, c.updater)
-	checkTerminal(say)
-	if checkTime(say, c.server) {
-		checkChannel(say, c.server)
+	say(good, l.DocThis, version, runtime.GOOS, runtime.GOARCH)
+	checkVersion(say, l, c.updater)
+	checkTerminal(say, l)
+	if checkTime(say, l, c.server) {
+		checkChannel(say, l, c.server)
 	}
 	checkNetwork(say, c)
-	checkProxy(say, os.Getenv)
+	checkProxy(say, l, os.Getenv)
 	return code
 }
 
 // checkVersion only looks. u is nil when updates are off.
-func checkVersion(say sayer, u *update.Updater) {
+func checkVersion(say sayer, l *lang.Language, u *update.Updater) {
 	if u == nil {
-		say("OK", "The update check is turned off.")
+		say(good, l.DocUpdateOff)
 		return
 	}
 	if !update.Released(version) {
-		say("OK", "This is not a released version, so it does not update itself.")
+		say(good, l.DocUpdateDev)
 		return
 	}
 	switch latest, newer, err := u.Check(context.Background(), version); {
 	case err != nil:
-		say("WARN", "The newest version could not be looked up (%v).", err)
+		say(warn, l.DocUpdateFail, l.Error(err))
 	case newer:
-		say("WARN", "SafeComms %s is available. The next start installs it, or: safecomms update", latest)
+		say(warn, l.DocUpdateNew, latest)
 	default:
-		say("OK", "This is the newest version.")
+		say(good, l.DocUpdateGood)
 	}
 }
 
-type sayer func(state, format string, a ...any)
+// state is how a check went.
+type state int
 
-func checkTerminal(say sayer) {
+const (
+	good state = iota
+	warn
+	bad
+)
+
+type sayer func(state state, format string, a ...any)
+
+func checkTerminal(say sayer, l *lang.Language) {
 	if !term.IsTerminal(int(os.Stdout.Fd())) {
-		say("WARN", "The output is not a terminal. The full screen needs one, --plain does not.")
+		say(warn, l.DocNoTerminal)
 		return
 	}
 	if !consoleReady() {
-		say("FAIL", "This console does not understand escape sequences. Use Windows Terminal, or start with --plain.")
+		say(bad, l.DocOldConsole)
 		return
 	}
-	say("OK", "This is a terminal that can show the full screen.")
+	say(good, l.DocTerminal)
 	if utf8Terminal(runtime.GOOS, os.Getenv) {
-		say("OK", "The terminal uses UTF-8.")
+		say(good, l.DocUTF8)
 	} else {
-		say("WARN", "The language setting is not UTF-8, so lines are drawn in ASCII. Set LANG to a UTF-8 language to change that.")
+		say(warn, l.DocNoUTF8)
 	}
 	switch termenv.NewOutput(os.Stdout).EnvColorProfile() {
 	case termenv.TrueColor:
-		say("OK", "Colours: 24 bit.")
+		say(good, l.DocColour24)
 	case termenv.ANSI256:
-		say("OK", "Colours: 256. Picture previews are a little rougher.")
+		say(good, l.DocColour256)
 	default:
-		say("WARN", "Colours: 16 or none, so pictures have no preview in the terminal. /open still shows them.")
+		say(warn, l.DocColour16)
 	}
 }
 
-func checkTime(say sayer, server string) bool {
+func checkTime(say sayer, l *lang.Language, server string) bool {
 	day, err := rendezvous.Day(context.Background(), server)
 	if err != nil {
-		say("FAIL", "%s (%v). Check the internet connection, a firewall or a company proxy.", server, err)
+		say(bad, l.DocServerFail, server, l.Error(err))
 		return false
 	}
-	say("OK", "%s answers. Its day is %s.", server, day)
+	say(good, l.DocServer, server, day)
 	return true
 }
 
-func checkChannel(say sayer, server string) {
-	const advice = "A firewall or proxy may block WebSockets. Try another network."
+func checkChannel(say sayer, l *lang.Language, server string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var id [32]byte
 	rand.Read(id[:])
 	conn, err := rendezvous.Join(ctx, server, hex.EncodeToString(id[:]))
 	if err != nil {
-		say("FAIL", "A channel cannot be opened (%v). %s", err, advice)
+		say(bad, l.DocChannelFail, l.Error(err), l.DocSocketAdvice)
 		return
 	}
 	defer conn.Close()
 	if e, err := conn.Next(ctx); err != nil || e.Type != "wait" {
-		say("FAIL", "The rendezvous did not offer a channel. %s", advice)
+		say(bad, l.DocChannelNone, l.DocSocketAdvice)
 		return
 	}
-	say("OK", "The rendezvous opens channels.")
+	say(good, l.DocChannel)
 }
 
 func checkNetwork(say sayer, c config) {
+	l := c.lang
 	conn, err := net.ListenUDP("udp4", nil)
 	if err != nil {
-		say("FAIL", "UDP cannot be used on this computer (%v). Direct links need it.", err)
+		say(bad, l.DocNoUDP, l.Error(err))
 		return
 	}
 	defer conn.Close()
 	if len(c.stun) == 0 {
-		say("WARN", "No STUN server is set, so only links inside one network can work.")
+		say(warn, l.DocNoSTUN)
 		return
 	}
 	mapped, err := publicAddress(conn, c.stun[0])
 	if err != nil {
-		say("FAIL", "UDP does not get through to %s. Direct links will not work here: try another network or a phone hotspot, or turn off the VPN.", c.stun[0])
+		say(bad, l.DocUDPFail, c.stun[0])
 		return
 	}
 	shown := maskAddress(mapped.Addr())
 	if c.showAddr {
 		shown = mapped.Addr().String()
 	}
-	say("OK", "UDP works. The public address is %s: %s.", shown, addressKind(mapped.Addr()))
+	say(good, l.DocUDP, shown, addressKind(l, mapped.Addr()))
 
 	first, err1 := publicAddress(conn, natServers[0])
 	second, err2 := publicAddress(conn, natServers[1])
@@ -151,11 +162,11 @@ func checkNetwork(say sayer, c config) {
 	}
 	switch {
 	case err1 != nil || err2 != nil:
-		say("WARN", "The kind of NAT could not be tested because a second STUN port did not answer.")
+		say(warn, l.DocNATUnknown)
 	case first == second:
-		say("OK", "The router keeps one public port, direct links should work.")
+		say(good, l.DocNATGood)
 	default:
-		say("WARN", "Strict NAT: a direct link only works if the other side's network is open. Try another network or a hotspot.")
+		say(warn, l.DocNATStrict)
 	}
 }
 
@@ -204,17 +215,17 @@ func maskAddress(a netip.Addr) string {
 	return fmt.Sprintf("%x:%x:...", uint16(b[0])<<8|uint16(b[1]), uint16(b[2])<<8|uint16(b[3]))
 }
 
-func addressKind(a netip.Addr) string {
+func addressKind(l *lang.Language, a netip.Addr) string {
 	locals, _ := net.InterfaceAddrs()
-	for _, l := range locals {
-		if p, err := netip.ParsePrefix(l.String()); err == nil && p.Addr().Unmap() == a {
-			return "this computer has it itself, there is no NAT"
+	for _, own := range locals {
+		if p, err := netip.ParsePrefix(own.String()); err == nil && p.Addr().Unmap() == a {
+			return l.DocOwnAddress
 		}
 	}
-	return "it belongs to the router (NAT)"
+	return l.DocNATAddress
 }
 
-func checkProxy(say sayer, env func(string) string) {
+func checkProxy(say sayer, l *lang.Language, env func(string) string) {
 	var seen []string
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		if env(k) != "" {
@@ -222,8 +233,8 @@ func checkProxy(say sayer, env func(string) string) {
 		}
 	}
 	if len(seen) == 0 {
-		say("OK", "No proxy is set.")
+		say(good, l.DocNoProxy)
 		return
 	}
-	say("WARN", "A proxy is set (%s). It is used to reach the rendezvous, never for the direct link.", strings.Join(seen, ", "))
+	say(warn, l.DocProxy, strings.Join(seen, ", "))
 }

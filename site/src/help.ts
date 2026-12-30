@@ -1,7 +1,22 @@
 // The help page without its words: which entries there are, the exact message each answers, and what to type.
 // The title, cause and fix of an entry are in copy.ts under the same key.
+// The chat commands of the home page are here too, with what each does in copy.ts under its English name.
 import type { COPY } from "./copy";
 import { INSTALL } from "./releases";
+import type { Lang } from "./site";
+
+/** The commands inside a chat, by name in each language, and what follows the name. */
+export const CHAT: ({ [L in Lang]: string } & {
+    key: keyof (typeof COPY)["en"]["send"]["chat"];
+    rest?: string;
+})[] = [
+    { key: "send", en: "/send", id: "/kirim", rest: "<path>" },
+    { key: "cancel", en: "/cancel", id: "/batal", rest: "<n>" },
+    { key: "open", en: "/open", id: "/buka", rest: "<n>" },
+    { key: "save", en: "/save", id: "/simpan", rest: "<n> [path]" },
+    { key: "burn", en: "/burn", id: "/bakar" },
+    { key: "help", en: "/help", id: "/bantuan" },
+];
 
 export type HelpKey = keyof (typeof COPY)["en"]["help"]["items"];
 export type HelpGroup = keyof (typeof COPY)["en"]["help"]["groups"];
@@ -60,9 +75,22 @@ export const HELP: Record<HelpGroup, Entry[]> = {
         { key: "paste" },
         { key: "preview", type: [["SafeComms", "safecomms --no-preview"]] },
     ],
+    language: [
+        {
+            key: "changeLanguage",
+            type: [
+                ["SafeComms", "safecomms --lang id"],
+                ["cmd", "set SAFECOMMS_LANG=id"],
+                ["PowerShell", "$env:SAFECOMMS_LANG='id'"],
+                ["macOS / Linux", "export SAFECOMMS_LANG=id"],
+            ],
+        },
+    ],
     connect: [
         { key: "nobody", says: "the other side did not come in time" },
         { key: "words", says: "wrong words or tampering" },
+        { key: "oldWords", type: [["SafeComms", "safecomms version"]] },
+        { key: "mixedWords" },
         {
             key: "direct",
             says: "no direct path to the other side",

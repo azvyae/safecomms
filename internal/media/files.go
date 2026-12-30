@@ -13,6 +13,27 @@ import (
 	"strings"
 )
 
+var (
+	// ErrNames means that every name for a saved file is taken.
+	ErrNames = errors.New("too many files with this name")
+	// ErrNotWeb is an address that OpenURL does not take.
+	ErrNotWeb = errors.New("only http and https addresses can be opened")
+)
+
+// SaveError means that Save wrote nothing.
+type SaveError struct{ Err error }
+
+func (e *SaveError) Error() string { return "the file could not be saved: " + e.Err.Error() }
+
+func (e *SaveError) Unwrap() error { return e.Err }
+
+// BrowserError means that no browser started for Address.
+type BrowserError struct{ Address string }
+
+func (e *BrowserError) Error() string {
+	return "no browser could be started, open this address yourself: " + e.Address
+}
+
 // Types that http.DetectContentType does not know.
 var byExtension = map[string]string{
 	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".webm": "video/webm",
@@ -47,7 +68,7 @@ func Save(to, name string, data []byte) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("the file could not be saved: %w", err)
+			return "", &SaveError{err}
 		}
 		_, err = f.Write(data)
 		if cerr := f.Close(); err == nil {
@@ -55,21 +76,21 @@ func Save(to, name string, data []byte) (string, error) {
 		}
 		if err != nil {
 			os.Remove(path)
-			return "", fmt.Errorf("the file could not be saved: %w", err)
+			return "", &SaveError{err}
 		}
 		if abs, err := filepath.Abs(path); err == nil {
 			path = abs
 		}
 		return path, nil
 	}
-	return "", errors.New("the file could not be saved: too many files with this name")
+	return "", &SaveError{ErrNames}
 }
 
 // OpenURL opens an http or https address in the browser of this computer. It
 // does nothing when SAFECOMMS_NO_OPEN=1.
 func OpenURL(address string) error {
 	if !webURL(address) {
-		return errors.New("only http and https addresses can be opened")
+		return ErrNotWeb
 	}
 	if os.Getenv("SAFECOMMS_NO_OPEN") == "1" {
 		return nil
@@ -84,7 +105,7 @@ func OpenURL(address string) error {
 		cmd = exec.Command("xdg-open", address)
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("no browser could be started, open this address yourself: %s", address)
+		return &BrowserError{address}
 	}
 	go cmd.Wait()
 	return nil

@@ -93,7 +93,7 @@ func TestHandshake(t *testing.T) {
 	if a.Send.key == a.Recv.key {
 		t.Error("both directions share a key")
 	}
-	if a.SealWords != b.SealWords || a.SealWords[0] == "" {
+	if a.Seal != b.Seal || a.Seal == [8]byte{} {
 		t.Error("the seals differ")
 	}
 	c, _ := open(t)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/pion/stun/v4"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/sigtest"
 	"github.com/azvyae/safecomms/internal/update"
 	"github.com/azvyae/safecomms/internal/words"
@@ -53,6 +54,84 @@ func TestFlags(t *testing.T) {
 	}
 	if _, err := parse([]string{"--nope"}, noEnv); err == nil {
 		t.Error("an unknown option was accepted")
+	}
+}
+
+func TestLanguageFlag(t *testing.T) {
+	env := func(k string) string { return map[string]string{"SAFECOMMS_LANG": "id"}[k] }
+	if c, err := parse([]string{"doctor"}, env); err != nil || c.lang != lang.Indonesian {
+		t.Error("SAFECOMMS_LANG is ignored", err)
+	}
+	if c, err := parse([]string{"doctor", "--lang", "en"}, env); err != nil || c.lang != lang.English {
+		t.Error("--lang is weaker than SAFECOMMS_LANG", err)
+	}
+	for _, c := range []struct{ args, want string }{
+		{"--lang fr", "--lang hanya menerima id atau en"},
+		{"--nope", "pilihan -nope tidak dikenal"},
+		{"--server", "pilihan -server butuh isi"},
+		{"--lanes 9", "--lanes hanya menerima angka 0 sampai 4"},
+	} {
+		if _, err := parse(strings.Fields(c.args), env); err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v", c.args, err)
+		}
+	}
+	if _, err := parse([]string{"--nope", "--lang", "en"}, noEnv); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestPlainIndonesian(t *testing.T) {
+	h := httptest.NewServer(&sigtest.Server{})
+	defer h.Close()
+	phrase, _ := words.New(words.Indonesian)
+	begin := func(l *lang.Language) (*io.PipeWriter, *screen, chan int) {
+		r, w := io.Pipe()
+		out, code := &screen{}, make(chan int, 1)
+		go func() { code <- plain(r, out, config{lang: l, server: h.URL, loopback: true}, phrase) }()
+		return w, out, code
+	}
+	in, a, codeA := begin(lang.Indonesian)
+	_, b, codeB := begin(lang.English)
+	seal := a.wait(t, `\[open\] seal: [a-z ]+ path: langsung, jaringan yang sama`)
+	other := b.wait(t, `\[open\] seal: [a-z ]+ path: direct, same network`)
+	sealed := strings.Fields(seal)[2:6]
+	if !slices.Equal(sealed, strings.Fields(other)[2:6]) || !words.Has(words.Indonesian, sealed[0]) {
+		t.Error(seal, other)
+	}
+	a.wait(t, `\[status\] menyiapkan kunci`)
+	a.wait(t, `\[status\] bertukar kunci`)
+	fmt.Fprintln(in, "/bantuan")
+	a.wait(t, `\[help\] /kirim <file> .*`)
+	fmt.Fprintln(in, "/buka 9")
+	a.wait(t, `\[error\] tidak ada apa pun dengan nomor 9`)
+	fmt.Fprintln(in, "/bakar")
+	a.wait(t, `\[ended\] kamu membakar saluran`)
+	b.wait(t, `\[ended\] the other side burned the channel`)
+	if x, y := <-codeA, <-codeB; x != 0 || y != 0 {
+		t.Error("exit codes", x, y)
+	}
+
+	var out screen
+	if plain(strings.NewReader("satu dua\n"), &out, config{lang: lang.Indonesian, server: h.URL}, "") != 1 {
+		t.Error("exit code")
+	}
+	out.wait(t, `\[error\] frasa sandi terdiri dari 16 kata, yang ini 2 kata|\[error\] kata ke-1, "satu", tidak ada di daftar kata|\[error\] kata ke-2, "dua", tidak ada di daftar kata`)
+	var list bytes.Buffer
+	plainNew(&list, lang.Indonesian)
+	if _, l, err := words.Normalize(list.String(), words.English); err != nil || l != words.Indonesian {
+		t.Error(list.String(), err)
+	}
+}
+
+func TestDoctorIndonesian(t *testing.T) {
+	var out bytes.Buffer
+	if doctor(&out, config{lang: lang.Indonesian, server: "ftp://x"}) != 1 {
+		t.Error("exit code")
+	}
+	for _, want := range []string{"OK    Ini SafeComms", "GAGAL ftp://x (alamat server", "AWAS  Tidak ada server STUN"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q is missing:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -95,8 +174,8 @@ func TestPlain(t *testing.T) {
 	t.Setenv("SAFECOMMS_NO_OPEN", "1")
 	h := httptest.NewServer(&sigtest.Server{})
 	defer h.Close()
-	phrase, _ := words.New()
-	c := config{server: h.URL, loopback: true, lanes: 4}
+	phrase, _ := words.New(words.English)
+	c := config{lang: lang.English, server: h.URL, loopback: true, lanes: 4}
 	type side struct {
 		in   *io.PipeWriter
 		out  *screen
@@ -170,15 +249,15 @@ func TestPlain(t *testing.T) {
 func TestPlainFails(t *testing.T) {
 	h := httptest.NewServer(&sigtest.Server{Wait: time.Second})
 	defer h.Close()
-	phrase, _ := words.New()
+	phrase, _ := words.New(words.English)
 	var out screen
-	if plain(strings.NewReader(""), &out, config{server: h.URL, loopback: true}, phrase) != 1 {
+	if plain(strings.NewReader(""), &out, config{lang: lang.English, server: h.URL, loopback: true}, phrase) != 1 {
 		t.Error("exit code")
 	}
 	out.wait(t, `\[status\] waiting for the other side 1s`)
 	out.wait(t, `\[error\] the other side did not come in time`)
 	out.wait(t, `\[hint\] Both must press Enter.*`)
-	if plain(strings.NewReader("one two\n"), &out, config{server: h.URL}, "") != 1 {
+	if plain(strings.NewReader("one two\n"), &out, config{lang: lang.English, server: h.URL}, "") != 1 {
 		t.Error("exit code")
 	}
 	out.wait(t, `\[error\] word 1, "one", is not .*|\[error\] word 2, .*|\[error\] a passphrase has 16 words, this one has 2`)
@@ -218,7 +297,7 @@ func TestDoctor(t *testing.T) {
 	same := stunServer(t, 0)
 	natServers = [3]string{same, stunServer(t, 0)}
 	var out bytes.Buffer
-	if code := doctor(&out, config{server: h.URL, stun: []string{same}}); code != 0 {
+	if code := doctor(&out, config{lang: lang.English, server: h.URL, stun: []string{same}}); code != 0 {
 		t.Error("exit code", code)
 	}
 	for _, want := range []string{"Its day is 2026-12-30", "opens channels", "203.0.x.x", "direct links should work"} {
@@ -232,13 +311,13 @@ func TestDoctor(t *testing.T) {
 
 	natServers[1] = stunServer(t, 5)
 	out.Reset()
-	if doctor(&out, config{server: h.URL, stun: []string{same}, showAddr: true}) != 0 || !strings.Contains(out.String(), "Strict NAT") || !strings.Contains(out.String(), "203.0.113.77") {
+	if doctor(&out, config{lang: lang.English, server: h.URL, stun: []string{same}, showAddr: true}) != 0 || !strings.Contains(out.String(), "Strict NAT") || !strings.Contains(out.String(), "203.0.113.77") {
 		t.Error(out.String())
 	}
 
 	h.Close()
 	out.Reset()
-	if doctor(&out, config{server: h.URL}) != 1 || !strings.Contains(out.String(), "FAIL") {
+	if doctor(&out, config{lang: lang.English, server: h.URL}) != 1 || !strings.Contains(out.String(), "FAIL") {
 		t.Error(out.String())
 	}
 }
@@ -255,9 +334,11 @@ func TestRealSTUN(t *testing.T) {
 		t.Skip("SAFECOMMS_REAL_STUN is not set")
 	}
 	var out bytes.Buffer
-	checkNetwork(func(state, format string, a ...any) { fmt.Fprintf(&out, state+" "+format+"\n", a...) }, config{stun: []string{defaultSTUN}})
+	checkNetwork(func(s state, format string, a ...any) {
+		fmt.Fprintf(&out, "%d "+format+"\n", append([]any{s}, a...)...)
+	}, config{lang: lang.English, stun: []string{defaultSTUN}})
 	t.Log(out.String())
-	if strings.Contains(out.String(), "FAIL") {
+	if strings.Contains(out.String(), fmt.Sprint(bad, " ")) {
 		t.Error("no answer from the real STUN server")
 	}
 }
@@ -278,21 +359,21 @@ func TestUpdateCommand(t *testing.T) {
 	u := update.For(h.URL, path)
 	first := func() string {
 		var out bytes.Buffer
-		if code, stop := updateFirst(&out, u); code != 0 && stop {
+		if code, stop := updateFirst(&out, lang.English, u); code != 0 && stop {
 			t.Error("the start was blocked", code)
 		}
 		return out.String()
 	}
 	now := func(want int) string {
 		var out bytes.Buffer
-		if code := updateNow(&out, u); code != want {
+		if code := updateNow(&out, lang.English, u); code != want {
 			t.Error("exit code", code)
 		}
 		return out.String()
 	}
 	doctorLine := func() string {
 		var out bytes.Buffer
-		checkVersion(func(state, format string, a ...any) { fmt.Fprintf(&out, state+" "+format, a...) }, u)
+		checkVersion(func(_ state, format string, a ...any) { fmt.Fprintf(&out, format, a...) }, lang.English, u)
 		return out.String()
 	}
 
@@ -314,7 +395,7 @@ func TestUpdateCommand(t *testing.T) {
 		}
 	})
 	version = "0.2.0"
-	if got := first() + now(0) + doctorLine(); got != "SafeComms 0.2.0 is already the newest version.\nOK This is the newest version." {
+	if got := first() + now(0) + doctorLine(); got != "SafeComms 0.2.0 is already the newest version.\nThis is the newest version." {
 		t.Errorf("%q", got)
 	}
 	version = "dev"
@@ -330,7 +411,7 @@ func TestUpdateCommand(t *testing.T) {
 	if got := now(1); !strings.Contains(got, "could not be looked up") {
 		t.Error(got)
 	}
-	if code, stop := updateFirst(io.Discard, nil); code != 0 || stop {
+	if code, stop := updateFirst(io.Discard, lang.English, nil); code != 0 || stop {
 		t.Error("updates that are off did something")
 	}
 	if data, _ := os.ReadFile(path); string(data) != "old" {

@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/link"
 	"github.com/azvyae/safecomms/internal/rendezvous"
 	"github.com/azvyae/safecomms/internal/session"
@@ -28,7 +29,18 @@ import (
 
 const sixteen = "abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid"
 
+const enamBelas = "abad kopi meja jendela sepeda hujan laut pisang gunung lampu kertas burung sungai roti kunci pintu"
+
+// sixteen is a phrase in the language of the screen.
+func (b *bench) sixteen() string {
+	if b.lang == lang.Indonesian {
+		return enamBelas
+	}
+	return sixteen
+}
+
 type fakeChat struct {
+	seal         [4]string
 	texts, files []string
 	cancelled    []fileKey
 	burned       int
@@ -50,7 +62,7 @@ func (f *fakeChat) Cancel(out bool, id uint32) error {
 func (f *fakeChat) Burn()                        { f.burned++ }
 func (f *fakeChat) Events() <-chan session.Event { return f.events }
 func (f *fakeChat) Path() string                 { return "direct, same network" }
-func (f *fakeChat) Seal() [4]string              { return [4]string{"orbit", "velvet", "canyon", "ladder"} }
+func (f *fakeChat) Seal() [4]string              { return f.seal }
 
 type bench struct {
 	*model
@@ -58,19 +70,24 @@ type bench struct {
 	opened []string
 }
 
-func newBench(profile termenv.Profile, w, h int) *bench {
-	b := &bench{chat: &fakeChat{events: make(chan session.Event, 1)}}
+func newBench(profile termenv.Profile, w, h int) *bench { return benchIn(lang.English, profile, w, h) }
+
+func benchIn(l *lang.Language, profile termenv.Profile, w, h int) *bench {
+	b := &bench{chat: &fakeChat{events: make(chan session.Event, 1), seal: [4]string{"orbit", "velvet", "canyon", "ladder"}}}
+	if l == lang.Indonesian {
+		b.chat.seal = [4]string{"sungai", "lampu", "kopi", "sepeda"}
+	}
 	b.model = newModel(Options{
-		Open:    func(context.Context, string, func(session.Stage, int)) (Chat, error) { return b.chat, nil },
+		Open:    func(context.Context, string, words.List, func(session.Stage, int)) (Chat, error) { return b.chat, nil },
 		OpenURL: func(u string) error { b.opened = append(b.opened, u); return nil },
-		Profile: profile, Version: "test",
+		Profile: profile, Version: "test", Lang: l,
 	})
 	b.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return b
 }
 
 func (b *bench) press(keys ...string) tea.Cmd {
-	named := map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "back": tea.KeyBackspace, "space": tea.KeySpace, "tab": tea.KeyTab, "ctrl+c": tea.KeyCtrlC, "down": tea.KeyDown, "left": tea.KeyLeft, "pgup": tea.KeyPgUp, "pgdn": tea.KeyPgDown}
+	named := map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "back": tea.KeyBackspace, "space": tea.KeySpace, "tab": tea.KeyTab, "ctrl+c": tea.KeyCtrlC, "down": tea.KeyDown, "left": tea.KeyLeft, "ctrl+l": tea.KeyCtrlL, "pgup": tea.KeyPgUp, "pgdn": tea.KeyPgDown}
 	var cmd tea.Cmd
 	for _, k := range keys {
 		if t, ok := named[k]; ok {
@@ -95,7 +112,7 @@ func (b *bench) paste(s string) {
 func (b *bench) say(s string) tea.Cmd { b.press(s); return b.press("enter") }
 
 func (b *bench) openChat() {
-	b.connect(sixteen)
+	b.connect(sixteen, words.English)
 	b.Update(openedMsg{gen: b.gen, chat: b.chat})
 }
 
@@ -193,7 +210,7 @@ func TestNewWords(t *testing.T) {
 	b := newBench(termenv.Ascii, 80, 24)
 	b.press("n")
 	first := b.fresh
-	if _, err := words.Normalize(first); err != nil {
+	if _, _, err := words.Normalize(first, words.Indonesian); err != nil {
 		t.Fatal(err)
 	}
 	b.press("r")
@@ -210,7 +227,7 @@ func TestNewWords(t *testing.T) {
 
 func TestConnect(t *testing.T) {
 	b := newBench(termenv.Ascii, 80, 24)
-	b.connect(sixteen)
+	b.connect(sixteen, words.English)
 	b.Update(stageMsg{b.gen, session.Waiting, 27})
 	b.sees(t, "WAITING FOR THE OTHER SIDE  00:27", "[ OK ]  CONTACTING RENDEZVOUS")
 	b.Update(openedMsg{gen: b.gen, err: rendezvous.ErrTimeout})
@@ -395,15 +412,22 @@ func TestParse(t *testing.T) {
 		{"/cancel 4", Command{Name: "cancel", N: 4}, true, false},
 		{"/cancel x", Command{}, true, true},
 		{"/cancel 0", Command{}, true, true},
+		{"/kirim a b.jpg", Command{Name: "send", Path: "a b.jpg"}, true, false},
+		{"/Buka 3", Command{Name: "open", N: 3}, true, false},
+		{"/simpan 2 x", Command{Name: "save", N: 2, Path: "x"}, true, false},
+		{"/batal", Command{Name: "cancel"}, true, false},
+		{"/batal 4", Command{Name: "cancel", N: 4}, true, false},
+		{"/bakar", Command{Name: "burn"}, true, false},
+		{"/bantuan", Command{Name: "help"}, true, false},
 		{"/", Command{}, true, true},
 		{"/nope", Command{}, true, true},
 	} {
-		got, is, err := Parse(c.in)
+		got, is, err := Parse(lang.English, c.in)
 		if is != c.is || (err != nil) != c.bad || (!c.bad && got != c.want) {
 			t.Errorf("Parse(%q) = %+v %v %v", c.in, got, is, err)
 		}
 	}
-	if got, _, _ := Parse("/send " + dragged); runtime.GOOS != "windows" && got.Path != filepath.Join(dir, "my file.txt") {
+	if got, _, _ := Parse(lang.English, "/send "+dragged); runtime.GOOS != "windows" && got.Path != filepath.Join(dir, "my file.txt") {
 		t.Error(got.Path)
 	}
 }
@@ -454,16 +478,25 @@ func photo() []byte {
 // SAFECOMMS_PICTURES=<folder> the 100x30 ones are written there as raw ANSI.
 func TestScreens(t *testing.T) {
 	scenes := map[string]func(*bench){
-		"1-home":  func(b *bench) {},
-		"2-new":   func(b *bench) { b.press("n"); b.fresh = sixteen },
-		"3-enter": func(b *bench) { b.press("j"); b.paste("abandon ability able abouz above"); b.press("down", "abse") },
-		"3-full":  func(b *bench) { b.press("j"); b.paste(sixteen) },
+		"1-home": func(b *bench) {},
+		"2-new":  func(b *bench) { b.press("n"); b.fresh = b.sixteen() },
+		"3-enter": func(b *bench) {
+			b.press("j")
+			if b.lang == lang.Indonesian {
+				b.paste("abad abang abdi abjaz abon")
+				b.press("down", "aca")
+				return
+			}
+			b.paste("abandon ability able abouz above")
+			b.press("down", "abse")
+		},
+		"3-full": func(b *bench) { b.press("j"); b.paste(b.sixteen()) },
 		"4-waiting": func(b *bench) {
-			b.connect(sixteen)
+			b.connect(sixteen, words.English)
 			b.Update(stageMsg{b.gen, session.Waiting, 27})
 		},
 		"4-failed": func(b *bench) {
-			b.connect(sixteen)
+			b.connect(sixteen, words.English)
 			b.Update(stageMsg{b.gen, session.Connecting, 0})
 			b.Update(openedMsg{gen: b.gen, err: link.ErrNoPath})
 		},
@@ -491,39 +524,45 @@ func TestScreens(t *testing.T) {
 	}
 	dir := os.Getenv("SAFECOMMS_PICTURES")
 	for name, scene := range scenes {
-		for _, size := range [][2]int{{100, 30}, {80, 24}, {60, 18}, {30, 5}, {200, 60}} {
-			for _, p := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.ANSI, termenv.Ascii} {
-				b := newBench(p, size[0], size[1])
-				scene(b)
-				v := b.View()
-				lines := strings.Split(v, "\n")
-				if len(lines) != size[1] {
-					t.Errorf("%s %v: %d lines", name, size, len(lines))
-				}
-				for _, l := range lines {
-					if ansi.StringWidth(l) != size[0] {
-						t.Errorf("%s %v: a line is %d wide: %q", name, size, ansi.StringWidth(l), ansi.Strip(l))
-						break
-					}
-				}
-				if p == termenv.Ascii && strings.Contains(v, "\x1b[") {
-					t.Errorf("%s: colours without a colour terminal", name)
-				}
-				if dir != "" && p == termenv.TrueColor && size[0] == 100 {
-					if err := os.WriteFile(filepath.Join(dir, name+".ans"), []byte(v), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				b.forget()
+		for _, l := range []*lang.Language{lang.English, lang.Indonesian} {
+			name := name
+			if l == lang.Indonesian {
+				name = "id-" + name
 			}
-		}
-		b := newBench(termenv.Ascii, 80, 24)
-		b.model.opts.ASCII, b.model.theme = true, newTheme(termenv.Ascii, true)
-		scene(b)
-		for _, r := range b.View() {
-			if r > 0x7e {
-				t.Errorf("%s: %q in ASCII mode", name, r)
-				break
+			for _, size := range [][2]int{{100, 30}, {80, 24}, {60, 18}, {30, 5}, {200, 60}} {
+				for _, p := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.ANSI, termenv.Ascii} {
+					b := benchIn(l, p, size[0], size[1])
+					scene(b)
+					v := b.View()
+					lines := strings.Split(v, "\n")
+					if len(lines) != size[1] {
+						t.Errorf("%s %v: %d lines", name, size, len(lines))
+					}
+					for _, l := range lines {
+						if ansi.StringWidth(l) != size[0] {
+							t.Errorf("%s %v: a line is %d wide: %q", name, size, ansi.StringWidth(l), ansi.Strip(l))
+							break
+						}
+					}
+					if p == termenv.Ascii && strings.Contains(v, "\x1b[") {
+						t.Errorf("%s: colours without a colour terminal", name)
+					}
+					if dir != "" && p == termenv.TrueColor && size[0] == 100 {
+						if err := os.WriteFile(filepath.Join(dir, name+".ans"), []byte(v), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					b.forget()
+				}
+			}
+			b := benchIn(l, termenv.Ascii, 80, 24)
+			b.model.opts.ASCII, b.model.theme = true, newTheme(termenv.Ascii, true)
+			scene(b)
+			for _, r := range b.View() {
+				if r > 0x7e {
+					t.Errorf("%s: %q in ASCII mode", name, r)
+					break
+				}
 			}
 		}
 	}
@@ -536,4 +575,72 @@ func TestResizeAndClock(t *testing.T) {
 	b.Update(tea.WindowSizeMsg{Width: 60, Height: 18})
 	b.Update(tickMsg(b.model.chat.since.Add(time.Hour + 2*time.Minute + 3*time.Second)))
 	b.sees(t, "01:02:03")
+}
+
+func TestLanguageSwitch(t *testing.T) {
+	b := newBench(termenv.Ascii, 80, 24)
+	b.sees(t, "MAKE NEW WORDS", "BAHASA INDONESIA", "safecomms --lang id", "TWO PARTIES")
+	b.press("l")
+	b.sees(t, "BUAT KATA BARU", "ENGLISH", "tidak disimpan", "SAFECOMMS // DUA PIHAK // TANPA CATATAN")
+	b.press("n")
+	if _, list, err := words.Normalize(b.fresh, words.English); err != nil || list != words.Indonesian {
+		t.Error("the new words are not Indonesian", b.fresh, err)
+	}
+	b.press("enter")
+	if b.list != words.Indonesian {
+		t.Error("connects with the wrong list")
+	}
+	b.press("esc", "j", "zam")
+	b.sees(t, ">01 zam_(rud)", "0 DARI 16", "DAFTAR KATA: INDONESIA")
+	b.press("ctrl+l")
+	b.sees(t, "01 zam!", "DAFTAR KATA: INGGRIS")
+	b.press("space")
+	b.sees(t, "DAFTAR LAIN, INDONESIA")
+	b.press("ctrl+l", "space")
+	if b.entry.slots[0] != "zamrud" {
+		t.Error(b.entry)
+	}
+	b.paste(sixteen) // the words bring their list
+	if b.entry.list != words.English || !b.entry.complete() {
+		t.Error(b.entry)
+	}
+	b.press("enter")
+	if b.list != words.English || b.phrase != sixteen {
+		t.Error("connects with the wrong list")
+	}
+	b.press("esc", "down", "enter") // from J to L
+	b.sees(t, "MAKE NEW WORDS")
+}
+
+func TestIndonesianChat(t *testing.T) {
+	b := benchIn(lang.Indonesian, termenv.Ascii, 100, 40)
+	b.openChat()
+	b.sees(t, "SALURAN TERBUKA  LANGSUNG, JARINGAN YANG SAMA", "SEGEL  sungai lampu", "/kirim  /buka  /simpan  /batal  /bakar  /bantuan", "pesan, atau /bantuan")
+	b.say("/bantuan")
+	b.sees(t, "/simpan <nomor> [tujuan]", "akhiri chat di kedua sisi")
+	f := session.File{ID: 1, Name: "clip.mp4", Size: 100, Done: 44}
+	b.get(session.Event{Kind: session.FileProgress, File: f})
+	b.sees(t, "MENERIMA 44%", "DIA  ")
+	b.say("/open 1")
+	b.sees(t, "clip.mp4 masih dalam perjalanan")
+	b.get(session.Event{Kind: session.FileCompleted, File: f, Data: []byte("x")})
+	b.sees(t, "SIAP  /buka 1  /simpan 1")
+	f.ID = 2
+	b.get(session.Event{Kind: session.FileFailed, File: f, Err: session.ErrByThem})
+	b.sees(t, "DIBATALKAN LAWAN BICARA")
+	b.say("/buka")
+	b.sees(t, "sebutkan nomornya: /buka 1")
+	b.say("/batal")
+	b.sees(t, "tidak ada file yang sedang berjalan")
+	b.say("/send x")
+	if len(b.chat.files) != 1 {
+		t.Error("the English name does not work")
+	}
+	b.get(session.Event{Kind: session.LinkLost, Err: session.ErrSilent})
+	b.sees(t, "SAMBUNGAN TERPUTUS: terlalu lama tidak ada kabar")
+
+	b = benchIn(lang.Indonesian, termenv.Ascii, 80, 24)
+	b.connect(sixteen, words.English)
+	b.Update(openedMsg{gen: b.gen, err: rendezvous.ErrTimeout})
+	b.sees(t, "[GAGAL] MENYIAPKAN KUNCI", "Lawan bicara tidak datang tepat waktu.", "Kalian berdua harus menekan Enter")
 }

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { render } from "../scripts/build";
 import { COPY, FIXED } from "../src/copy";
+import { CHAT } from "../src/help";
 import { FILES, INSTALL, RUN_ONCE } from "../src/releases";
 import { fileOf, LANGS, ORIGIN, other, PAGES, PATHS, shareImage } from "../src/site";
 
@@ -156,5 +157,26 @@ test("each language has its own sitemap, and robots.txt lists both", () => {
             PAGES.map((key) => ORIGIN + PATHS[key][lang]),
         );
         expect(read("/robots.txt")).toContain(`Sitemap: ${ORIGIN}${file}\n`);
+    }
+});
+
+test("the home page lists every chat command in its own language, the Indonesian one with the English name too", () => {
+    expect(CHAT.map(({ id, en }) => [id, en])).toEqual([
+        ["/kirim", "/send"],
+        ["/batal", "/cancel"],
+        ["/buka", "/open"],
+        ["/simpan", "/save"],
+        ["/bakar", "/burn"],
+        ["/bantuan", "/help"],
+    ]);
+    for (const lang of LANGS) {
+        const names = [...read(fileOf(PATHS.home[lang])).matchAll(/<dt>(.*?)<\/dt>/g)]
+            .map(([, name]) => plain(name))
+            .filter((name) => name.startsWith("/"));
+        expect(names).toEqual(
+            CHAT.map(({ rest, ...name }) =>
+                [name[lang], rest, lang === "id" && name.en].filter(Boolean).join(" "),
+            ),
+        );
     }
 });

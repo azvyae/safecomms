@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/muesli/termenv"
 
+	"github.com/azvyae/safecomms/internal/lang"
 	"github.com/azvyae/safecomms/internal/session"
 	"github.com/azvyae/safecomms/internal/words"
 )
@@ -31,12 +32,14 @@ type Chat interface {
 
 // Options of Run.
 type Options struct {
-	Open      func(ctx context.Context, phrase string, onStage func(session.Stage, int)) (Chat, error)
+	// Open meets the other side. list is for a phrase that is in both lists.
+	Open      func(ctx context.Context, phrase string, list words.List, onStage func(session.Stage, int)) (Chat, error)
 	OpenURL   func(string) error
 	NoPreview bool
 	ASCII     bool
 	Profile   termenv.Profile
 	Version   string
+	Lang      *lang.Language // to start in
 }
 
 type screen int
@@ -53,6 +56,7 @@ const (
 type model struct {
 	opts   Options
 	theme  theme
+	lang   *lang.Language
 	w, h   int
 	screen screen
 	notice string
@@ -61,8 +65,9 @@ type model struct {
 	fresh  string // the 16 new words
 	entry  entry
 
-	phrase string // being connected, kept for a retry
-	gen    int    // number of the attempt, to ignore late messages of older ones
+	phrase string     // being connected, kept for a retry
+	list   words.List // of phrase
+	gen    int        // number of the attempt, to ignore late messages of older ones
 	cancel context.CancelFunc
 	stages chan stageMsg
 	stage  session.Stage
@@ -97,11 +102,17 @@ func newModel(opts Options) *model {
 	in.PromptStyle, in.TextStyle, in.PlaceholderStyle = m.theme.strong, m.theme.text, m.theme.dim
 	in.Cursor.Style, in.Cursor.TextStyle = m.theme.amber, m.theme.text
 	in.Cursor.SetMode(cursor.CursorStatic)
-	in.Placeholder = "message, or /help"
 	in.CharLimit = session.MaxText
 	in.Focus()
 	m.chat.input = in
+	m.speak(opts.Lang)
 	return m
+}
+
+// speak changes the language, for this run only.
+func (m *model) speak(l *lang.Language) {
+	m.lang = l
+	m.chat.input.Placeholder = l.Placeholder
 }
 
 // Run shows the interface until the person leaves.
@@ -191,7 +202,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.fresh, m.screen = "", screenHome
 		case "enter":
 			if m.fresh != "" {
-				return m.connect(m.fresh)
+				return m.connect(m.fresh, m.lang.Words)
 			}
 		}
 	case screenEntry:
@@ -205,7 +216,7 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 			m.screen = screenHome
 		case "enter":
 			if m.err != nil {
-				return m.connect(m.phrase)
+				return m.connect(m.phrase, m.list)
 			}
 		}
 	}
@@ -215,18 +226,21 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 func (m *model) updateHome(k tea.KeyMsg) tea.Cmd {
 	key := k.String()
 	if key == "enter" {
-		key = []string{"n", "j", "q"}[m.choice]
+		key = []string{"n", "j", "l", "q"}[m.choice]
 	}
 	switch key {
 	case "up", "shift+tab":
-		m.choice = (m.choice + 2) % 3
+		m.choice = (m.choice + 3) % 4
 	case "down", "tab":
-		m.choice = (m.choice + 1) % 3
+		m.choice = (m.choice + 1) % 4
 	case "n", "N":
 		m.choice, m.screen = 0, screenNew
 		m.makeWords()
 	case "j", "J":
-		m.choice, m.screen, m.entry = 1, screenEntry, entry{}
+		m.choice, m.screen, m.entry = 1, screenEntry, entry{list: m.lang.Words}
+	case "l", "L":
+		m.choice = 2
+		m.speak(m.lang.Other())
 	case "q", "Q", "esc":
 		return tea.Quit
 	}
@@ -236,17 +250,17 @@ func (m *model) updateHome(k tea.KeyMsg) tea.Cmd {
 func (m *model) makeWords() {
 	m.notice = ""
 	var err error
-	if m.fresh, err = words.New(); err != nil {
-		m.notice = err.Error()
+	if m.fresh, err = words.New(m.lang.Words); err != nil {
+		m.notice = m.lang.Error(err)
 	}
 }
 
-func (m *model) connect(phrase string) tea.Cmd {
+func (m *model) connect(phrase string, list words.List) tea.Cmd {
 	if m.cancel != nil {
 		m.cancel()
 	}
 	m.gen++
-	m.screen, m.phrase, m.err, m.notice = screenConnect, phrase, nil, ""
+	m.screen, m.phrase, m.list, m.err, m.notice = screenConnect, phrase, list, nil, ""
 	m.stage, m.left = session.Deriving, 0
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
@@ -254,7 +268,7 @@ func (m *model) connect(phrase string) tea.Cmd {
 	m.stages = ch
 	open := func() tea.Msg {
 		defer close(ch)
-		c, err := m.opts.Open(ctx, phrase, func(s session.Stage, left int) {
+		c, err := m.opts.Open(ctx, phrase, list, func(s session.Stage, left int) {
 			select {
 			case ch <- stageMsg{gen, s, left}:
 			default:
@@ -292,7 +306,7 @@ func (m *model) opened(msg openedMsg) tea.Cmd {
 	now := time.Now()
 	m.chat.conn, m.chat.since, m.chat.now = msg.chat, now, now
 	m.chat.path, m.chat.seal = msg.chat.Path(), msg.chat.Seal()
-	m.chat.items.OpenURL = m.opts.OpenURL
-	m.say(lineNote, "Only you two are here. Nothing is stored. Type /help for the commands.")
+	m.chat.items.Lang, m.chat.items.OpenURL = m.lang, m.opts.OpenURL
+	m.say(lineNote, m.lang.Welcome)
 	return waitEvent(msg.chat)
 }
