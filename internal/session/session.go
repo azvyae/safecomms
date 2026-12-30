@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,7 +41,8 @@ const (
 	FileOffered        // a file starts
 	FileProgress       // File.Done moved on
 	FileCompleted      // all there and the hash is right; Data holds a received file
-	FileFailed         // Err says why
+	FileFailed         // Err says why, ErrByYou and ErrByThem after a cancel
+	LanesChanged       // Lanes is how many are ready now
 	// These end the session. Nothing follows them.
 	YouBurned
 	PeerBurned
@@ -54,16 +57,24 @@ type File struct {
 	MIME string
 	Size int64
 	Done int64
+	Rate int64 // bytes per second lately, 0 when not known yet
 }
 
 // Event is something that happened in the session.
 type Event struct {
-	Kind Kind
-	Text string // as received: clean it before showing it
-	File File
-	Data []byte
-	Err  error
+	Kind  Kind
+	Text  string // as received: clean it before showing it
+	File  File
+	Data  []byte
+	Err   error
+	Lanes int
 }
+
+// The errors of a cancelled file.
+var (
+	ErrByYou  = errors.New("you cancelled it")
+	ErrByThem = errors.New("the other side cancelled it")
+)
 
 type offer struct {
 	ID   uint32 `json:"id"`
@@ -79,25 +90,80 @@ type record struct {
 
 type outFile struct {
 	File
-	f         *os.File
-	hash      hash.Hash
-	started   atomic.Bool // the offer is out
-	cancelled atomic.Bool // by the other side
-	echo      atomic.Bool // the other side must hear about the cancel too
-	shown     time.Time
+	f     *os.File
+	hash  hash.Hash
+	meter meter
+	mu    sync.Mutex // guards File, f, hash and meter while lanes send
+
+	started bool // the offer goes out now or is out. Session.mu guards it and over
+	over    bool // nothing can be cancelled any more
+
+	once sync.Once
+	stop chan struct{} // closed when the file must stop
+	why  error         // set before stop closes
+}
+
+// halt stops the file. The first reason counts.
+func (f *outFile) halt(why error) {
+	f.once.Do(func() {
+		f.why = why
+		close(f.stop)
+	})
+}
+
+func (f *outFile) halted() bool {
+	select {
+	case <-f.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 type inFile struct {
 	File
 	data  []byte
 	hash  hash.Hash
-	shown time.Time
+	meter meter
+	sum   []byte // from FILE_END, when it came before the last part
+
+	chunks bool      // it comes as FILE_CHUNK on main
+	filled []uint64  // it comes as FILE_PART: one bit for each part
+	hashed int64     // the hash has everything up to here
+	via    [256]bool // lanes that brought a part
+}
+
+// meter decides when progress is shown and measures the speed.
+type meter struct {
+	at   time.Time
+	done int64
+}
+
+func (m *meter) tick(f *File) bool {
+	now := time.Now()
+	past := now.Sub(m.at)
+	if past < 100*time.Millisecond {
+		return false
+	}
+	if !m.at.IsZero() {
+		rate := int64(float64(f.Done-m.done) / past.Seconds())
+		if f.Rate > 0 {
+			rate = (3*f.Rate + rate) / 4
+		}
+		f.Rate = rate
+	}
+	m.at, m.done = now, f.Done
+	return true
 }
 
 // Session is an open conversation. All methods may be called from anywhere.
 type Session struct {
 	l      *link.Link
 	ks     *kex.Session
+	role   string // ours, "a" or "b"
+	opts   Options
+	ctx    context.Context // ends with the session
+	cancel context.CancelFunc
 	seal   [4]string
 	path   string
 	events chan Event
@@ -111,23 +177,54 @@ type Session struct {
 	mu     sync.Mutex // guards what waits to be sent
 	queue  []record
 	files  []*outFile // files[0] is on its way
+	busy   bool       // lanes carry files[0]
+	lanes  []*lane    // the ready ones
 	ping   bool
 	pong   bool
 	burn   bool
 	nextID uint32
 	wake   chan struct{}
 
-	in   map[uint32]*inFile // only the reader uses these
-	last uint32
-	held int64
+	answers [MaxLanes + 1]chan string // LANE_ANSWER for each lane number
+	offered [MaxLanes + 1]bool        // LANE_OFFER came, only the main reader uses it
+
+	laneMu sync.Mutex // orders the LanesChanged events
+	told   int
+
+	// inMu guards the incoming files. It may be held while an event waits for its
+	// reader, so nothing that the reader of the events calls may take it. Take mu
+	// only after it.
+	inMu   sync.Mutex
+	in     map[uint32]*inFile
+	last   uint32
+	offers chan struct{} // closed and replaced after every FILE_OFFER
+	held   int64
 }
 
-func start(l *link.Link, ks *kex.Session, opts Options) *Session {
-	s := &Session{
-		l: l, ks: ks, seal: ks.SealWords, path: l.Path(),
-		events: make(chan Event, 256), done: make(chan struct{}), wake: make(chan struct{}, 1),
-		silence: opts.silence, dead: opts.dead, in: map[uint32]*inFile{},
+func start(l *link.Link, ks *kex.Session, role string, opts Options) *Session {
+	s := newSession(opts)
+	s.l, s.ks, s.role, s.seal, s.path = l, ks, role, ks.SealWords, l.Path()
+	go s.read()
+	go s.write()
+	go s.keepalive()
+	if role == "a" {
+		for n := 1; n <= s.opts.Lanes; n++ {
+			go s.runLane(byte(n), "")
+		}
 	}
+	return s
+}
+
+func newSession(opts Options) *Session {
+	opts.Lanes = min(max(opts.Lanes, 0), MaxLanes)
+	s := &Session{
+		opts: opts, events: make(chan Event, 256), done: make(chan struct{}), wake: make(chan struct{}, 1),
+		silence: opts.silence, dead: opts.dead, in: map[uint32]*inFile{}, offers: make(chan struct{}),
+	}
+	for n := range s.answers {
+		s.answers[n] = make(chan string, 1)
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	if s.silence == 0 {
 		s.silence = 15 * time.Second
 	}
@@ -137,9 +234,6 @@ func start(l *link.Link, ks *kex.Session, opts Options) *Session {
 	now := time.Now().UnixNano()
 	s.lastIn.Store(now)
 	s.lastOut.Store(now)
-	go s.read()
-	go s.write()
-	go s.keepalive()
 	return s
 }
 
@@ -175,11 +269,16 @@ func (s *Session) SendText(text string) error {
 	if s.ended() {
 		return errEnded
 	}
+	s.push(kex.Text, []byte(text))
+	return nil
+}
+
+// push queues a record for main.
+func (s *Session) push(typ byte, body []byte) {
 	s.mu.Lock()
-	s.queue = append(s.queue, record{kex.Text, []byte(text)})
+	s.queue = append(s.queue, record{typ, body})
 	s.mu.Unlock()
 	s.nudge()
-	return nil
 }
 
 // SendFile queues a file. Files go one after another. Progress comes as events.
@@ -213,10 +312,52 @@ func (s *Session) SendFile(path string) error {
 	s.nextID++
 	s.files = append(s.files, &outFile{
 		File: File{ID: s.nextID, Out: true, Name: media.CleanName(name), MIME: media.Type(name, head), Size: st.Size()},
-		f:    f, hash: sha256.New(),
+		f:    f, hash: sha256.New(), stop: make(chan struct{}),
 	})
 	s.mu.Unlock()
 	s.nudge()
+	return nil
+}
+
+// Cancel stops a file that is moving. out says whether it is one of ours. A
+// FileFailed event with ErrByYou follows. Both sides number their files from 1
+// and FILE_CANCEL says only the number, so when a file with this number moves
+// in the other direction too, it stops as well. A file that does not move is
+// left alone.
+func (s *Session) Cancel(out bool, n uint32) error {
+	if s.ended() {
+		return errEnded
+	}
+	go func() { // because of inMu
+		s.inMu.Lock()
+		defer s.inMu.Unlock()
+		theirs := s.in[n]
+		s.mu.Lock()
+		ours := s.sending(n)
+		if (out && ours == nil) || (!out && theirs == nil) {
+			s.mu.Unlock()
+			return
+		}
+		if ours != nil {
+			ours.halt(ErrByYou)
+		}
+		s.queue = append(s.queue, record{kex.FileCancel, id(n)})
+		s.mu.Unlock()
+		s.nudge()
+		if theirs != nil {
+			s.drop(theirs, ErrByYou)
+		}
+	}()
+	return nil
+}
+
+// sending returns our file with this number if it is moving. Hold mu.
+func (s *Session) sending(n uint32) *outFile {
+	for _, f := range s.files {
+		if f.ID == n && f.started && !f.over {
+			return f
+		}
+	}
 	return nil
 }
 
@@ -257,9 +398,15 @@ func (s *Session) end(last Event) {
 		s.ks.Wipe()
 		s.l.Close()
 		close(s.done)
+		s.cancel()
 		s.mu.Lock()
 		s.queue = nil
+		lanes := s.lanes
+		s.lanes = nil
 		s.mu.Unlock()
+		for _, ln := range lanes {
+			go ln.close()
+		}
 		s.nudge()
 		go func() { s.events <- last }()
 	})
@@ -301,7 +448,7 @@ func (s *Session) keepalive() {
 	}
 }
 
-// write is the only place that seals and sends. Everything small passes
+// write is the only place that seals and sends on main. Everything small passes
 // between the chunks of a file.
 func (s *Session) write() {
 	defer func() {
@@ -316,6 +463,8 @@ func (s *Session) write() {
 		s.mu.Lock()
 		var r record
 		var f *outFile
+		var lanes []*lane
+		first := false
 		switch {
 		case len(s.queue) > 0:
 			r, s.queue = s.queue[0], s.queue[1:]
@@ -325,20 +474,29 @@ func (s *Session) write() {
 			s.pong, r.typ = false, kex.Pong
 		case s.ping:
 			s.ping, r.typ = false, kex.Ping
-		case len(s.files) > 0:
+		case len(s.files) > 0 && !s.busy:
 			f = s.files[0]
+			if !f.started { // one way from start to end
+				first, f.started = true, true
+				lanes = slices.Clone(s.lanes)
+				s.busy = len(lanes) > 0
+			}
 		}
 		s.mu.Unlock()
 
 		switch {
+		case first:
+			body, _ := json.Marshal(offer{f.ID, f.Name, f.Size, f.MIME})
+			if !s.send(kex.FileOffer, body) {
+				return
+			}
+			s.emit(Event{Kind: FileOffered, File: f.File})
+			if len(lanes) > 0 {
+				go s.sendLanes(f, lanes)
+			}
 		case f != nil:
-			if s.sendPart(f) {
-				f.f.Close()
-				s.mu.Lock()
-				if len(s.files) > 0 {
-					s.files = s.files[1:]
-				}
-				s.mu.Unlock()
+			if !s.sendChunk(f) {
+				return
 			}
 		case r.typ == 0:
 			select {
@@ -369,54 +527,74 @@ func (s *Session) send(typ byte, body []byte) bool {
 	return true
 }
 
-// sendPart sends the next piece of a file and says whether the file is finished.
-func (s *Session) sendPart(f *outFile) bool {
-	fail := func(err error) bool {
-		s.emit(Event{Kind: FileFailed, File: f.File, Err: err})
+// sendChunk sends the next piece of files[0] on main. It says whether main still works.
+func (s *Session) sendChunk(f *outFile) bool {
+	if f.halted() {
+		s.finish(f, f.why)
 		return true
-	}
-	if f.cancelled.Load() {
-		if f.echo.Load() {
-			s.send(kex.FileCancel, id(f.ID))
-		}
-		return fail(errors.New("the other side stopped it"))
-	}
-	if !f.started.Load() {
-		body, _ := json.Marshal(offer{f.ID, f.Name, f.Size, f.MIME})
-		if !s.send(kex.FileOffer, body) {
-			return true
-		}
-		f.started.Store(true)
-		s.emit(Event{Kind: FileOffered, File: f.File})
 	}
 	if f.Done < f.Size {
 		body := append(id(f.ID), make([]byte, min(chunkSize, f.Size-f.Done))...)
 		if _, err := io.ReadFull(f.f, body[4:]); err != nil {
-			s.send(kex.FileCancel, id(f.ID))
-			return fail(errors.New("the file changed or could not be read"))
+			s.fail(f, errUnreadable)
+			return true
 		}
 		f.hash.Write(body[4:])
 		if !s.send(kex.FileChunk, body) {
-			return true
+			return false
 		}
 		f.Done += int64(len(body) - 4)
-		if time.Since(f.shown) > 100*time.Millisecond {
-			f.shown = time.Now()
+		if f.meter.tick(&f.File) {
 			s.emit(Event{Kind: FileProgress, File: f.File})
 		}
-		return false
-	}
-	if !s.send(kex.FileEnd, f.hash.Sum(id(f.ID))) {
 		return true
 	}
-	s.emit(Event{Kind: FileCompleted, File: f.File})
+	if !s.send(kex.FileEnd, f.hash.Sum(id(f.ID))) {
+		return false
+	}
+	s.finish(f, nil)
 	return true
+}
+
+var errUnreadable = errors.New("the file changed or could not be read")
+
+// fail ends files[0] for a reason of this side and tells the other one.
+func (s *Session) fail(f *outFile, why error) {
+	f.halt(why)
+	if f.why != ErrByYou && f.why != ErrByThem { // those two were told already
+		s.push(kex.FileCancel, id(f.ID))
+	}
+	s.finish(f, f.why)
+}
+
+// finish reports the end of files[0] and lets the next one go.
+func (s *Session) finish(f *outFile, why error) {
+	f.f.Close()
+	s.mu.Lock()
+	f.over = true
+	s.mu.Unlock()
+	if why == nil {
+		s.emit(Event{Kind: FileCompleted, File: f.File})
+	} else {
+		s.emit(Event{Kind: FileFailed, File: f.File, Err: why})
+	}
+	s.mu.Lock()
+	if len(s.files) > 0 {
+		s.files = s.files[1:]
+	}
+	s.busy = false
+	s.mu.Unlock()
+	s.nudge()
 }
 
 func id(n uint32) []byte { return binary.BigEndian.AppendUint32(nil, n) }
 
 func (s *Session) read() {
-	defer func() { s.in = nil }()
+	defer func() {
+		s.inMu.Lock()
+		s.in = nil
+		s.inMu.Unlock()
+	}()
 	for {
 		m, err := s.l.Recv()
 		if err != nil {
@@ -460,21 +638,21 @@ func (s *Session) handle(typ byte, body []byte) error {
 		if len(body) < 4 || len(body) > 4+chunkSize {
 			return errBadRecord
 		}
-		if f := s.in[binary.BigEndian.Uint32(body)]; f != nil {
-			s.takeChunk(f, body[4:])
-		}
+		return s.takeChunk(binary.BigEndian.Uint32(body), body[4:])
 	case kex.FileEnd:
 		if len(body) != 4+sha256.Size {
 			return errBadRecord
 		}
-		if f := s.in[binary.BigEndian.Uint32(body)]; f != nil {
-			s.takeEnd(f, body[4:])
-		}
+		return s.takeEnd(binary.BigEndian.Uint32(body), body[4:])
 	case kex.FileCancel:
 		if len(body) != 4 {
 			return errBadRecord
 		}
 		s.takeCancel(binary.BigEndian.Uint32(body))
+	case kex.LaneOffer, kex.LaneAnswer:
+		return s.takeLane(typ, body)
+	case kex.LaneReady, kex.FilePart: // only on a lane
+		return errBadRecord
 	}
 	// PONG only shows that the other side is there. Unknown types are left for later versions.
 	return nil
@@ -482,10 +660,19 @@ func (s *Session) handle(typ byte, body []byte) error {
 
 func (s *Session) takeOffer(body []byte) error {
 	var o offer
-	if json.Unmarshal(body, &o) != nil || o.ID != s.last+1 || o.Size < 0 {
+	if json.Unmarshal(body, &o) != nil || o.Size < 0 {
+		return errBadRecord
+	}
+	s.inMu.Lock()
+	defer s.inMu.Unlock()
+	if s.in == nil || o.ID != s.last+1 {
 		return errBadRecord
 	}
 	s.last = o.ID
+	defer func() { // lanes may hold parts of this file already
+		close(s.offers)
+		s.offers = make(chan struct{})
+	}()
 	f := &inFile{File: File{ID: o.ID, Name: media.CleanName(o.Name), Size: o.Size, MIME: "application/octet-stream"}, hash: sha256.New()}
 	s.emit(Event{Kind: FileOffered, File: f.File})
 	if o.Size > MaxFile {
@@ -497,19 +684,18 @@ func (s *Session) takeOffer(body []byte) error {
 		return nil
 	}
 	s.held += o.Size
+	f.data = make([]byte, o.Size)
 	s.in[o.ID] = f
 	return nil
 }
 
-// refuse drops an incoming file and tells the other side.
+// refuse drops an incoming file and tells the other side. Hold inMu.
 func (s *Session) refuse(f *inFile, why error) {
+	s.push(kex.FileCancel, id(f.ID))
 	s.drop(f, why)
-	s.mu.Lock()
-	s.queue = append(s.queue, record{kex.FileCancel, id(f.ID)})
-	s.mu.Unlock()
-	s.nudge()
 }
 
+// drop forgets an incoming file. Hold inMu.
 func (s *Session) drop(f *inFile, why error) {
 	if s.in[f.ID] != nil {
 		s.held -= f.Size
@@ -519,25 +705,51 @@ func (s *Session) drop(f *inFile, why error) {
 	s.emit(Event{Kind: FileFailed, File: f.File, Err: why})
 }
 
-func (s *Session) takeChunk(f *inFile, b []byte) {
+func (s *Session) takeChunk(n uint32, b []byte) error {
+	s.inMu.Lock()
+	defer s.inMu.Unlock()
+	f := s.in[n]
+	if f == nil {
+		return nil
+	}
+	if f.filled != nil || f.sum != nil {
+		return errBadRecord // one file uses one way, and nothing follows FILE_END
+	}
+	f.chunks = true
 	if f.Done+int64(len(b)) > f.Size {
 		s.refuse(f, errors.New("more data came than was offered"))
-		return
+		return nil
 	}
-	if f.data == nil {
-		f.data = make([]byte, 0, f.Size)
-	}
-	f.data = append(f.data, b...)
+	copy(f.data[f.Done:], b)
 	f.hash.Write(b)
 	f.Done += int64(len(b))
-	if time.Since(f.shown) > 100*time.Millisecond {
-		f.shown = time.Now()
+	if f.meter.tick(&f.File) {
 		s.emit(Event{Kind: FileProgress, File: f.File})
 	}
+	return nil
 }
 
-func (s *Session) takeEnd(f *inFile, sum []byte) {
-	if f.Done != f.Size || !bytes.Equal(f.hash.Sum(nil), sum) {
+func (s *Session) takeEnd(n uint32, sum []byte) error {
+	s.inMu.Lock()
+	defer s.inMu.Unlock()
+	f := s.in[n]
+	if f == nil {
+		return nil
+	}
+	if f.sum != nil {
+		return errBadRecord
+	}
+	f.sum = bytes.Clone(sum)
+	// Parts may still be on their way on the lanes. Chunks came before this.
+	if f.Done == f.Size || f.chunks || s.opts.Lanes == 0 {
+		s.complete(f)
+	}
+	return nil
+}
+
+// complete checks a file that has everything it will get. Hold inMu.
+func (s *Session) complete(f *inFile) {
+	if f.Done != f.Size || !bytes.Equal(f.hash.Sum(nil), f.sum) {
 		s.drop(f, errors.New("it arrived damaged"))
 		return
 	}
@@ -548,18 +760,21 @@ func (s *Session) takeEnd(f *inFile, sum []byte) {
 
 // takeCancel stops the file with this number. The record does not say whose
 // file it means and both sides count from 1, so it stops ours and theirs. When
-// both existed the other side is told, so that it stops both as well.
+// theirs stopped the other side is told, so that it stops it as well.
 func (s *Session) takeCancel(n uint32) {
+	s.inMu.Lock()
+	defer s.inMu.Unlock()
 	theirs := s.in[n]
-	if theirs != nil {
-		s.drop(theirs, errors.New("the other side stopped it"))
-	}
 	s.mu.Lock()
-	for _, f := range s.files {
-		if f.ID == n && f.started.Load() {
-			f.echo.Store(theirs != nil)
-			f.cancelled.Store(true)
-		}
+	if ours := s.sending(n); ours != nil {
+		ours.halt(ErrByThem)
+	}
+	if theirs != nil { // in one step with the above: a file that starts later is not meant
+		s.queue = append(s.queue, record{kex.FileCancel, id(n)})
 	}
 	s.mu.Unlock()
+	s.nudge()
+	if theirs != nil {
+		s.drop(theirs, ErrByThem)
+	}
 }

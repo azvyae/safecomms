@@ -15,6 +15,12 @@ interface Entry {
 
 const FOLDER = "$env:LOCALAPPDATA\\Programs\\SafeComms";
 const HASH: [string, string] = ["PowerShell", "Get-FileHash .\\safecomms.exe -Algorithm SHA256"];
+/** The install lines, for a fix that is to run them again. */
+const AGAIN: [string, string][] = [
+    ["PowerShell", INSTALL.powershell],
+    ["cmd", INSTALL.cmd],
+    ["macOS / Linux", INSTALL.unix],
+];
 
 export const HELP: Record<HelpGroup, Entry[]> = {
     install: [
@@ -57,7 +63,11 @@ export const HELP: Record<HelpGroup, Entry[]> = {
     connect: [
         { key: "nobody", says: "the other side did not come in time" },
         { key: "words", says: "wrong words or tampering" },
-        { key: "direct", says: "no direct path to the other side", type: [["SafeComms", "safecomms doctor"]] },
+        {
+            key: "direct",
+            says: "no direct path to the other side",
+            type: [["SafeComms", "safecomms doctor"]],
+        },
         { key: "firewall" },
         {
             key: "proxy",
@@ -66,6 +76,24 @@ export const HELP: Record<HelpGroup, Entry[]> = {
                 ["PowerShell", "$env:HTTPS_PROXY='http://proxy:port'"],
             ],
         },
+    ],
+    files: [
+        { key: "slow", type: [["SafeComms", "safecomms version"]] },
+        { key: "arriving", says: "<name> is still arriving, wait for READY" },
+    ],
+    updates: [
+        { key: "oldVersion", type: AGAIN },
+        { key: "updateFailed", says: "update to X.Y.Z failed", type: AGAIN },
+        {
+            key: "updateOff",
+            type: [
+                ["SafeComms", "safecomms --no-update"],
+                ["cmd", "set SAFECOMMS_NO_UPDATE=1"],
+                ["PowerShell", "$env:SAFECOMMS_NO_UPDATE='1'"],
+                ["macOS / Linux", "export SAFECOMMS_NO_UPDATE=1"],
+            ],
+        },
+        { key: "oldFile" },
     ],
     remove: [
         {

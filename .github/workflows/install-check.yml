@@ -32,6 +32,18 @@ jobs:
         run: |
           curl.exe -fsSLo "%TEMP%\safecomms-install.ps1" https://safecomms.azvya.dev/install.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\safecomms-install.ps1"
           "%LOCALAPPDATA%\Programs\SafeComms\safecomms.exe" version
+      - name: Install again while the program is running
+        shell: powershell
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\SafeComms\safecomms.exe"
+          $env:SAFECOMMS_NO_UPDATE = '1'
+          $env:SAFECOMMS_PASSPHRASE = (& $exe --plain new)
+          $running = Start-Process -FilePath $exe -ArgumentList '--plain' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          irm https://safecomms.azvya.dev/install.ps1 | iex
+          & $exe version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
       - name: cmd, run once without installing
         shell: cmd
         run: |
@@ -40,6 +52,8 @@ jobs:
           .\safecomms.exe doctor
       - name: Two clients talk through the live rendezvous
         shell: bash
+        env:
+          SAFECOMMS_NO_UPDATE: "1"
         run: |
           P=$(./safecomms.exe --plain new)
           ( (sleep 10; echo "from a"; sleep 5; echo "/burn") | SAFECOMMS_PASSPHRASE="$P" ./safecomms.exe --plain > a.log 2>&1 & )

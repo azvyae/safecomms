@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/azvyae/safecomms/internal/rendezvous"
+	"github.com/azvyae/safecomms/internal/update"
 )
 
 // Two destinations show whether the router keeps one public port. Some providers
@@ -35,6 +36,7 @@ func doctor(out io.Writer, c config) int {
 		fmt.Fprintf(out, "%-4s  %s\n", state, fmt.Sprintf(format, a...))
 	}
 	say("OK", "This is SafeComms %s on %s/%s.", version, runtime.GOOS, runtime.GOARCH)
+	checkVersion(say, c.updater)
 	checkTerminal(say)
 	if checkTime(say, c.server) {
 		checkChannel(say, c.server)
@@ -42,6 +44,26 @@ func doctor(out io.Writer, c config) int {
 	checkNetwork(say, c)
 	checkProxy(say, os.Getenv)
 	return code
+}
+
+// checkVersion only looks. u is nil when updates are off.
+func checkVersion(say sayer, u *update.Updater) {
+	if u == nil {
+		say("OK", "The update check is turned off.")
+		return
+	}
+	if !update.Released(version) {
+		say("OK", "This is not a released version, so it does not update itself.")
+		return
+	}
+	switch latest, newer, err := u.Check(context.Background(), version); {
+	case err != nil:
+		say("WARN", "The newest version could not be looked up (%v).", err)
+	case newer:
+		say("WARN", "SafeComms %s is available. The next start installs it, or: safecomms update", latest)
+	default:
+		say("OK", "This is the newest version.")
+	}
 }
 
 type sayer func(state, format string, a ...any)

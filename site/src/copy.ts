@@ -133,15 +133,20 @@ const id = {
     send: {
         title: "Kirim teks, foto, video, atau file apa aja",
         lead: "Batas satu file 256 MiB. Foto langsung tampil sebagai pratinjau di terminal, dan link bisa diklik kalau terminal lu mendukung.",
+        moving: [
+            "File jalan lewat sampai empat koneksi langsung tambahan sekaligus, jadi lebih cepat buat file gede di jaringan lambat atau yang sering kehilangan paket. Chat punya koneksi sendiri, jadi pesan tetap langsung nyampe.",
+            "Ketik `/cancel` plus nomor filenya buat batalin pengiriman yang lagi jalan. Di dua sisi langsung berhenti, obrolannya tetap kebuka.",
+        ],
         inside: "Di dalam chat",
         outside: "Dari terminal",
         chat: [
             ["/send <path>", "Kirim file."],
+            ["/cancel <n>", "Berhentiin file yang lagi dikirim atau diterima."],
             [
                 "/open <n>",
                 "Buka link nomor itu, atau tampilkan foto dan videonya di browser langsung dari memori.",
             ],
-            ["/save <n> [path]", "Simpan file ke disk. Cuma perintah ini yang nulis ke disk."],
+            ["/save <n> [path]", "Simpan file ke disk. Cuma perintah ini yang nulis ke disk dari dalam chat."],
             ["/burn", "Tutup sesi di dua sisi barengan."],
             ["/help", "Lihat daftar perintah."],
         ],
@@ -149,6 +154,7 @@ const id = {
             ["safecomms", "Mulai."],
             ["safecomms doctor", "Cek apakah komputer dan jaringan lu siap."],
             ["safecomms version", "Lihat versi."],
+            ["safecomms update", "Update sekarang. SafeComms juga ngecek sendiri tiap mulai."],
             ["safecomms --plain", "Jalan tanpa tampilan layar penuh."],
         ],
     },
@@ -192,7 +198,7 @@ const id = {
             ["ChaCha20-Poly1305", "Ngenkripsi tiap pesan dan file. Kuncinya maju setiap habis satu pesan."],
             [
                 "Tanpa riwayat",
-                "Nggak ada akun, nomor telepon, file konfigurasi, log, atau telemetri. Disk cuma tersentuh kalau lu jalanin `/save`.",
+                "Nggak ada akun, nomor telepon, file konfigurasi, log, atau telemetri. Yang ditulis ke disk cuma file yang lu simpan pakai `/save`, sama file programnya sendiri pas update.",
             ],
         ],
         more: "Baca rancangan lengkapnya",
@@ -253,6 +259,8 @@ const id = {
             install: "Pasang di Windows",
             screen: "Tampilan di Windows",
             connect: "Nyambung ke orangnya",
+            files: "Kirim dan terima file",
+            updates: "Update",
             remove: "Hapus dari Windows",
             mac: "macOS",
             linux: "Linux",
@@ -332,6 +340,36 @@ const id = {
                 title: "Komputer kantor pakai proxy",
                 cause: "SafeComms perlu tahu alamat proxy lu supaya bisa nyampe ke server perkenalan.",
                 fix: "Isi alamat proxy di jendela yang sama, baru jalanin SafeComms. Koneksi langsungnya tetap butuh UDP.",
+            },
+            slow: {
+                title: "Kirim file kerasa lambat",
+                cause: "File dikirim langsung antar dua komputer, jadi kecepatannya mentok di upload sisi yang paling lambat.",
+                fix: "Mulai versi 0.2.0, file dikirim lewat beberapa koneksi sekaligus. Cek pakai perintah ini di dua sisi, pastiin dua-duanya udah 0.2.0 atau lebih baru.",
+            },
+            arriving: {
+                title: "File belum bisa dibuka atau disimpan",
+                cause: "Filenya masih jalan, belum nyampe semua.",
+                fix: "Tunggu sampai statusnya READY, terus jalanin lagi `/open` atau `/save`. Kalau batal, ketik `/cancel` plus nomor filenya.",
+            },
+            oldVersion: {
+                title: "Gw pakai 0.1.0 dan nggak update sendiri",
+                cause: "Versi 0.1.0 belum bisa update sendiri.",
+                fix: "Tutup SafeComms, terus jalanin baris pasangnya sekali lagi. Mulai 0.2.0, dia udah bisa update sendiri tiap mulai.",
+            },
+            updateFailed: {
+                title: "Update gagal",
+                cause: "Folder programnya nggak bisa ditulis, atau koneksi ke GitHub lagi bermasalah.",
+                fix: "SafeComms tetap jalan pakai versi lama. Kalau mau update, jalanin aja baris pasangnya sekali lagi.",
+            },
+            updateOff: {
+                title: "Matiin update otomatis",
+                cause: "Tiap mulai, SafeComms ngecek versi baru ke GitHub. Kalau ada, filenya langsung diganti terus mulai ulang.",
+                fix: "Pakai `--no-update` buat sekali jalan, atau set variabel ini biar berlaku selama jendela terminal lu kebuka. Kalau mau update manual, jalanin `safecomms update`.",
+            },
+            oldFile: {
+                title: "Ada file `safecomms.exe.old` di sebelah programnya",
+                cause: "Itu sisa versi lama yang masih jalan pas update tadi.",
+                fix: "Biarin aja. SafeComms bakal hapus otomatis pas lu buka lagi.",
             },
             windowsRemove: {
                 title: "Hapus SafeComms",
@@ -432,12 +470,28 @@ const id = {
                 "Panjang teks dibulatkan ke kelipatan 256 byte sebelum dienkripsi.",
             ],
         },
+        lanes: {
+            title: "Jalur tambahan buat file",
+            body: [
+                "Mulai versi 0.2.0, file dikirim lewat sampai empat koneksi langsung tambahan sekaligus. Tiap jalur dibuka di dalam sesi yang udah terenkripsi dan punya kuncinya sendiri. Server perkenalan nggak ikut campur, dan tetap nggak ada relay.",
+                "Chat tetap di koneksinya sendiri. Kalau jalur tambahannya nggak ada yang kebuka, file otomatis numpang di koneksi chat.",
+            ],
+        },
         memory: {
             title: "Memori dan disk",
             body: [
                 "File yang diterima disimpan di memori. `/open` nampilin file itu lewat `127.0.0.1`, alamat lokal yang cuma bisa diakses dari komputer lu sendiri.",
-                "Cuma `/save` yang nulis ke disk, di tempat yang lu pilih. Nggak ada file konfigurasi, log, riwayat, atau telemetri. Layar dan scrollback dibersihin waktu keluar.",
+                "Cuma ada dua hal yang ditulis ke disk. `/save` nyimpan file ke lokasi pilihan lu, dan update ngganti file programnya sendiri. Nggak ada file konfigurasi, log, riwayat, atau telemetri. Layar sama scrollback dibersihin pas keluar.",
                 "Teks dari lawan bicara dibersihin dari karakter kontrol sebelum muncul di terminal lu.",
+            ],
+        },
+        updates: {
+            title: "Update otomatis",
+            body: [
+                "Tiap kali mulai, SafeComms ngecek versi terbaru di halaman rilis GitHub. Kalau ada yang baru, filenya diunduh, SHA-256-nya dicocokin sama `checksums.txt`, terus file lama diganti dan SafeComms mulai ulang.",
+                "Yang keluar cuma permintaan ke GitHub itu. GitHub lihat alamat IP lu, sama kayak pas lu ngunduh file biasa dari sana.",
+                "Kalau mau dimatiin, pakai `safecomms --no-update` atau set `SAFECOMMS_NO_UPDATE=1`. Buat update manual, jalanin `safecomms update`.",
+                "Update ini percaya sama rilis proyek di GitHub, persis kayak baris pasangnya. Program sama checksum-nya datang dari tempat yang sama, jadi kalau akun itu sampai diambil alih, versi berbahaya bisa lolos pengecekan.",
             ],
         },
         limits: { title: "Batasnya" },
@@ -572,15 +626,17 @@ const en: typeof id = {
     send: {
         title: "Send text, photos, video or any file",
         lead: "Files can be up to 256 MiB. Photos preview right inside the terminal, and links are clickable where your terminal supports it.",
+        moving: [
+            "Files use up to four extra direct connections at once, so large ones go faster on slow or lossy links. Chat stays on its own connection, so messages still arrive right away while a file moves.",
+            "Type `/cancel` and the file number to stop a transfer in progress. It stops on both sides at once, and the chat stays open.",
+        ],
         inside: "Inside a chat",
         outside: "From the terminal",
         chat: [
             ["/send <path>", "Send a file."],
-            [
-                "/open <n>",
-                "Open that link, or view the photo or video in your browser straight from memory.",
-            ],
-            ["/save <n> [path]", "Write a file to disk. This is the only command that touches disk."],
+            ["/cancel <n>", "Stop a file you are sending or receiving."],
+            ["/open <n>", "Open that link, or view the photo or video in your browser straight from memory."],
+            ["/save <n> [path]", "Save a file to disk. Inside a chat, it is the only command that writes to disk."],
             ["/burn", "End the session on both sides."],
             ["/help", "Show the command list."],
         ],
@@ -588,6 +644,7 @@ const en: typeof id = {
             ["safecomms", "Start."],
             ["safecomms doctor", "Check your terminal and network."],
             ["safecomms version", "Show the version."],
+            ["safecomms update", "Update now. SafeComms also checks on its own every time it starts."],
             ["safecomms --plain", "Run without the full screen interface."],
         ],
     },
@@ -623,7 +680,10 @@ const en: typeof id = {
     keys: {
         title: "How it protects the session",
         items: [
-            ["Argon2id", "Turns the 16 words into a key on your machine. Sixteen random words give 176 bits."],
+            [
+                "Argon2id",
+                "Turns the 16 words into a key on your machine. Sixteen random words give 176 bits.",
+            ],
             [
                 "X25519 + ML-KEM-768",
                 "Two key exchanges run together in every session. ML-KEM-768 is the FIPS 203 post-quantum standard.",
@@ -634,7 +694,7 @@ const en: typeof id = {
             ],
             [
                 "No history",
-                "No account, phone number, config file, log or telemetry. Nothing touches disk unless you run `/save`.",
+                "No account, phone number, config file, log or telemetry. The only disk writes are files you `/save` and the program replacing itself on update.",
             ],
         ],
         more: "Read the full design",
@@ -695,6 +755,8 @@ const en: typeof id = {
             install: "Installing on Windows",
             screen: "Display on Windows",
             connect: "Connecting",
+            files: "Sending and receiving files",
+            updates: "Updates",
             remove: "Removing from Windows",
             mac: "macOS",
             linux: "Linux",
@@ -775,9 +837,39 @@ const en: typeof id = {
                 cause: "SafeComms needs the proxy address to reach the rendezvous server.",
                 fix: "Set your proxy in the same window, then start SafeComms. The direct link still needs UDP.",
             },
+            slow: {
+                title: "File transfers are slow",
+                cause: "Files travel straight between the two computers, so the slower upload sets the pace.",
+                fix: "Starting with 0.2.0, files move over parallel connections. Run this on both sides to make sure both are on 0.2.0 or newer.",
+            },
+            arriving: {
+                title: "A file will not open or save yet",
+                cause: "The transfer has not finished yet.",
+                fix: "Wait until it reads READY, then run `/open` or `/save` again. If you do not want the file, type `/cancel` and its number.",
+            },
+            oldVersion: {
+                title: "Running 0.1.0 and it will not update",
+                cause: "Version 0.1.0 cannot update itself.",
+                fix: "Close SafeComms and run the install line once more. From 0.2.0 onwards, it updates itself every time it starts.",
+            },
+            updateFailed: {
+                title: "Update failed",
+                cause: "The program folder is not writable, or GitHub could not be reached.",
+                fix: "SafeComms keeps running on your current version. Run the install line again to get the new one.",
+            },
+            updateOff: {
+                title: "Turning off automatic updates",
+                cause: "Every time SafeComms starts, it checks GitHub for a newer release. If it finds one, it swaps its own file and restarts.",
+                fix: "Pass `--no-update` for one run, or set this variable for the life of that terminal window. Run `safecomms update` whenever you want to update manually.",
+            },
+            oldFile: {
+                title: "A `safecomms.exe.old` file appeared next to the program",
+                cause: "That is the previous version, kept because it was still running during the update.",
+                fix: "Leave it there. SafeComms cleans it up the next time it starts.",
+            },
             windowsRemove: {
                 title: "Remove SafeComms",
-                cause: "One folder and one PATH entry. Nothing else is written.",
+                cause: "One folder and one PATH entry. Nothing else is left behind.",
                 fix: "Run the first line to delete the folder, and the second to remove the PATH entry.",
             },
             macPath: {
@@ -883,12 +975,28 @@ const en: typeof id = {
                 "Text lengths are rounded up to a multiple of 256 bytes before encryption.",
             ],
         },
+        lanes: {
+            title: "Extra lanes for files",
+            body: [
+                "Starting with 0.2.0, files move over up to four extra direct connections at once. Each lane is opened inside the encrypted session with its own keys. The rendezvous server is not involved, and there is still no relay.",
+                "Chat stays on its own connection. If none of the extra lanes open, files simply share that one.",
+            ],
+        },
         memory: {
             title: "Memory and disk",
             body: [
                 "Received files remain in memory. `/open` serves one on `127.0.0.1`, reachable only from your own computer.",
-                "Only `/save` writes to disk, at a path you pick. There is no settings file, log, history or telemetry. The screen and scrollback are cleared on exit.",
+                "Only two things write to disk. `/save` puts a file where you tell it, and an update replaces the program file itself. There is no settings file, log, history or telemetry. The screen and scrollback are cleared on exit.",
                 "Text from the other side is stripped of control characters before reaching your terminal.",
+            ],
+        },
+        updates: {
+            title: "Automatic updates",
+            body: [
+                "Every time it starts, SafeComms checks the GitHub releases page for a newer version. If one is out, it downloads the file, checks its SHA-256 against `checksums.txt`, replaces itself and restarts.",
+                "That request to GitHub is all it sends. GitHub sees your IP address, just like any other download from there.",
+                "Turn it off with `safecomms --no-update` or the environment variable `SAFECOMMS_NO_UPDATE=1`. To update manually, run `safecomms update`.",
+                "Updates trust the project's GitHub release, the same way the install line does. Both the program and its checksum come from one place, so anyone who took over that account could ship a harmful version that still passes the check.",
             ],
         },
         limits: { title: "The limits" },

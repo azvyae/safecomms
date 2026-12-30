@@ -102,6 +102,38 @@ func TestHandshake(t *testing.T) {
 	}
 }
 
+func TestLaneKeys(t *testing.T) {
+	a, b := open(t)
+	seen := map[[32]byte]bool{a.Send.key: true, a.Recv.key: true}
+	for n := byte(1); n <= 4; n++ {
+		as, ar := a.Lane("a", n)
+		bs, br := b.Lane("b", n)
+		if as.key != br.key || ar.key != bs.key {
+			t.Error("the two sides have different keys for lane", n)
+		}
+		if seen[as.key] || seen[ar.key] || as.key == ar.key {
+			t.Error("a key of lane", n, "is used twice")
+		}
+		seen[as.key], seen[ar.key] = true, true
+		m, err := as.Seal(FilePart, []byte("part"))
+		if err != nil || (len(m)-16)%256 != 0 {
+			t.Error("not padded", len(m), err)
+		}
+		if typ, body, err := br.Open(m); err != nil || typ != FilePart || string(body) != "part" {
+			t.Error(typ, body, err)
+		}
+	}
+	a.Wipe()
+	if a.lanes != [32]byte{} {
+		t.Error("the lane secret is not wiped")
+	}
+	if s, _ := a.Lane("a", 1); s.key != [32]byte{} {
+		t.Error("a wiped session gives lane keys")
+	} else if _, err := s.Seal(Text, nil); err == nil {
+		t.Error("a wiped session seals on a lane")
+	}
+}
+
 func TestHandshakeFails(t *testing.T) {
 	psk, other := make([]byte, 32), bytes.Repeat([]byte{1}, 32)
 

@@ -61,7 +61,7 @@ func plain(in io.Reader, out io.Writer, c config, phrase string) int {
 	}
 
 	last := session.Stage(-1)
-	s, err := session.Open(ctx, phrase, session.Options{Server: c.server, STUN: c.stun, Loopback: c.loopback, OnStage: func(st session.Stage, left int) {
+	s, err := session.Open(ctx, phrase, session.Options{Server: c.server, STUN: c.stun, Loopback: c.loopback, Lanes: c.lanes, OnStage: func(st session.Stage, left int) {
 		if st == last {
 			return
 		}
@@ -140,6 +140,8 @@ func plainLine(s *session.Session, items *tui.Items, say func(string, string, ..
 		}
 	case cmd.Name == "send":
 		err = s.SendFile(cmd.Path)
+	case cmd.Name == "cancel":
+		err = items.Cancel(cmd.N, s.Cancel)
 	case cmd.Name == "open":
 		var address string
 		if address, err = items.Open(cmd.N); err == nil {
@@ -168,13 +170,27 @@ func plainEvent(items *tui.Items, say func(string, string, ...any), e session.Ev
 		for _, l := range media.Links(text) {
 			say("link", "%d %s", items.Add(&tui.Item{URL: l, Ready: true}), l)
 		}
+	case session.LanesChanged:
+		say("lanes", "%d", e.Lanes)
+	case session.FileOffered:
+		way := "receiving"
+		if e.File.Out {
+			way = "sending"
+		}
+		say(way, "%d %s %d", items.Track(e), e.File.Name, e.File.Size)
 	case session.FileCompleted:
+		n := items.Track(e)
 		if e.File.Out {
 			say("sent", "%s %d", e.File.Name, e.File.Size)
 			break
 		}
-		say("file", "%d %s %d", items.Add(&tui.Item{File: e.File, Data: e.Data, Ready: true}), e.File.Name, e.File.Size)
+		say("file", "%d %s %d", n, e.File.Name, e.File.Size)
 	case session.FileFailed:
+		n := items.Track(e)
+		if by := tui.CancelledBy(e.Err); by != "" {
+			say("cancelled", "%d %s by %s", n, e.File.Name, by)
+			break
+		}
 		say("error", "%s: %s", e.File.Name, media.Clean(e.Err.Error()))
 	case session.YouBurned:
 		say("ended", "you burned the channel")

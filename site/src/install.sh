@@ -28,6 +28,14 @@ sum() {
     fi
 }
 
+# The version a program reports, or nothing when it cannot be told.
+version_of() {
+    said="$(SAFECOMMS_NO_UPDATE=1 "$1" version 2>/dev/null </dev/null)" || return 0
+    case "$said" in
+        "safecomms "*) echo "${said#safecomms }" ;;
+    esac
+}
+
 main() {
     case "$(uname -s)" in
         Linux) system=linux ;;
@@ -43,7 +51,9 @@ main() {
     from="https://github.com/azvyae/safecomms/releases/latest/download"
     folder="${SAFECOMMS_DIR:-$HOME/.local/bin}"
 
-    work="$(mktemp -d)"
+    # Next to the target, so the last step is a rename within one filesystem.
+    mkdir -p "$folder"
+    work="$(mktemp -d "$folder/.safecomms-XXXXXX")"
     trap 'rm -rf "$work"' EXIT
     trap 'exit 1' HUP INT TERM
 
@@ -56,11 +66,21 @@ main() {
     actual="$(sum "$work/$file")"
     [ "${actual%% *}" = "$expected" ] || fail "The downloaded file does not match its SHA-256 checksum, so nothing was installed. Run the command again."
 
-    mkdir -p "$folder"
     chmod +x "$work/$file"
+    existed=""
+    before=""
+    if [ -e "$folder/safecomms" ]; then
+        existed=yes
+        before="$(version_of "$folder/safecomms")"
+    fi
+    # A rename also works while the old program runs: that one keeps its own file until it ends.
     mv -f "$work/$file" "$folder/safecomms"
+    after="$(version_of "$folder/safecomms")"
 
     echo
+    if [ -n "$existed" ]; then
+        echo "Replaced ${before:-the old version} with ${after:-the new version}"
+    fi
     echo "SafeComms is installed in $folder/safecomms"
     case ":$PATH:" in
         *":$folder:"*) echo "Start it with:  safecomms" ;;

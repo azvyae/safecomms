@@ -127,3 +127,76 @@ func TestNoAnswer(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestLane(t *testing.T) {
+	offers, answers := make(chan string, 1), make(chan string, 1)
+	from := func(c chan string) func(context.Context) (string, error) {
+		return func(ctx context.Context) (string, error) {
+			select {
+			case s := <-c:
+				return s, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+	}
+	to := func(c chan string) func(string) error { return func(s string) error { c <- s; return nil } }
+	type result struct {
+		l   *Link
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		l, err := Lane(t.Context(), "b", 3, Options{Loopback: true}, to(answers), from(offers))
+		done <- result{l, err}
+	}()
+	a, err := Lane(t.Context(), "a", 3, Options{Loopback: true}, to(offers), from(answers))
+	b := <-done
+	if err != nil || b.err != nil {
+		t.Fatal(err, b.err)
+	}
+	defer a.Close()
+	defer b.l.Close()
+	if a.dc.Label() != "safecomms-lane-3" || b.l.dc.Label() != "safecomms-lane-3" {
+		t.Error(a.dc.Label(), b.l.dc.Label())
+	}
+
+	// The other side does not read, so the buffer fills. Waiting for room ends at once on stop.
+	stop := make(chan struct{})
+	full := make(chan error, 1)
+	go func() {
+		for {
+			if err := a.Room(17000, stop); err != nil {
+				full <- err
+				return
+			}
+			a.Send(make([]byte, 17000))
+		}
+	}()
+	time.Sleep(500 * time.Millisecond)
+	close(stop)
+	select {
+	case err := <-full:
+		if !errors.Is(err, ErrStopped) {
+			t.Error(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("still waiting after stop")
+	}
+	go func() {
+		for {
+			if _, err := b.l.Recv(); err != nil {
+				return
+			}
+		}
+	}()
+	if err := a.Drain(nil); err != nil || a.dc.BufferedAmount() != 0 {
+		t.Error(err, a.dc.BufferedAmount())
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := Lane(ctx, "a", 1, Options{Loopback: true}, to(offers), from(answers)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("a lane without an answer:", err)
+	}
+}

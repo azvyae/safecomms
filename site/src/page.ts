@@ -174,7 +174,7 @@ ${demo(lang, asset("photo.png"), asset("demo.js"))}
         )
         .join("")}</ol></section>
 
-<section class="send wrap"><div class="say"><h2>${html(send.title)}</h2><p>${html(send.lead)}</p></div>
+<section class="send wrap"><div class="say"><h2>${html(send.title)}</h2><p>${html(send.lead)}</p>${send.moving.map((p) => `<p>${rich(p)}</p>`).join("")}</div>
 <div class="orders"><div>${table(send.inside, send.chat)}</div><div>${table(send.outside, send.shell)}</div></div></section>
 
 <section class="paper"><div class="wrap sheet">${CROSS}${CROSS}${CROSS}${CROSS}
@@ -242,7 +242,9 @@ function security(lang: Lang): string {
         ["flow", t.flow.title, `${paragraphs(t.flow.body)}${diagram(lang)}`],
         ["handshake", t.handshake.title, paragraphs(t.handshake.body)],
         ["records", t.records.title, paragraphs(t.records.body)],
+        ["lanes", t.lanes.title, paragraphs(t.lanes.body)],
         ["memory", t.memory.title, paragraphs(t.memory.body)],
+        ["updates", t.updates.title, paragraphs(t.updates.body)],
         ["limits", t.limits.title, limitList(lang, 3)],
         [
             "source",

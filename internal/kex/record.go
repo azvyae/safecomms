@@ -18,6 +18,10 @@ const (
 	Burn       = 0x06
 	Ping       = 0x07
 	Pong       = 0x08
+	LaneOffer  = 0x09
+	LaneAnswer = 0x0A
+	LaneReady  = 0x0B
+	FilePart   = 0x0C
 )
 
 const (

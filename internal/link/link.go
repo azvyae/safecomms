@@ -25,10 +25,13 @@ var (
 	ErrNoPath = errors.New("no direct path to the other side")
 	// ErrClosed means the link is gone.
 	ErrClosed = errors.New("the link is closed")
+	// ErrStopped means the caller gave up waiting.
+	ErrStopped = errors.New("stopped")
 )
 
 const (
 	channelName = "safecomms"
+	laneName    = "safecomms-lane-"
 	maxBuffered = 1 << 20
 	gatherLimit = 5 * time.Second
 	linkLimit   = 20 * time.Second
@@ -78,7 +81,51 @@ func Dial(ctx context.Context, role string, sigKey []byte, rv Signaler, opts Opt
 	return l, err
 }
 
-func dial(ctx context.Context, role string, sigKey []byte, rv Signaler, opts Options) (_ *Link, err error) {
+func dial(ctx context.Context, role string, sigKey []byte, rv Signaler, opts Options) (*Link, error) {
+	other := "a"
+	if role == "a" {
+		other = "b"
+	}
+	send := func(d webrtc.SessionDescription) error {
+		msg, err := json.Marshal(signal{1, d.Type.String(), d.SDP})
+		if err != nil {
+			return err
+		}
+		frame, err := kex.SealSignal(sigKey, role, msg)
+		if err != nil {
+			return err
+		}
+		return rv.Send(ctx, frame)
+	}
+	recv := func(want webrtc.SDPType) (string, error) {
+		frame, err := rv.Recv(ctx)
+		if err != nil {
+			return "", err
+		}
+		msg, err := kex.OpenSignal(sigKey, other, frame)
+		if err != nil {
+			return "", err
+		}
+		var s signal
+		if json.Unmarshal(msg, &s) != nil || s.V != 1 || s.Type != want.String() {
+			return "", kex.ErrTamper
+		}
+		return s.SDP, nil
+	}
+	return connect(ctx, role, channelName, opts, send, recv)
+}
+
+// Lane makes one more link between two sides that already have one, section 9.
+// send gives our SDP to the other side and recv returns theirs.
+func Lane(ctx context.Context, role string, n byte, opts Options, send func(sdp string) error, recv func(context.Context) (string, error)) (*Link, error) {
+	return connect(ctx, role, fmt.Sprintf("%s%d", laneName, n), opts,
+		func(d webrtc.SessionDescription) error { return send(d.SDP) },
+		func(webrtc.SDPType) (string, error) { return recv(ctx) })
+}
+
+// connect makes a peer connection with one data channel and waits until it is
+// open. The two callbacks carry our description out and the other one in.
+func connect(ctx context.Context, role, label string, opts Options, send func(webrtc.SessionDescription) error, recv func(webrtc.SDPType) (string, error)) (_ *Link, err error) {
 	l := &Link{
 		low:    make(chan struct{}, 1),
 		recv:   make(chan []byte, 64),
@@ -101,7 +148,7 @@ func dial(ctx context.Context, role string, sigKey []byte, rv Signaler, opts Opt
 	})
 
 	if role == "a" {
-		dc, err := l.pc.CreateDataChannel(channelName, nil)
+		dc, err := l.pc.CreateDataChannel(label, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -110,27 +157,27 @@ func dial(ctx context.Context, role string, sigKey []byte, rv Signaler, opts Opt
 		if err != nil {
 			return nil, err
 		}
-		if err := l.sendLocal(ctx, role, sigKey, rv, offer); err != nil {
+		if err := l.sendLocal(ctx, offer, send); err != nil {
 			return nil, err
 		}
-		if err := l.takeRemote(ctx, "b", sigKey, rv, webrtc.SDPTypeAnswer); err != nil {
+		if err := l.takeRemote(webrtc.SDPTypeAnswer, recv); err != nil {
 			return nil, err
 		}
 	} else {
 		var once sync.Once
 		l.pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-			if dc.Label() == channelName {
+			if dc.Label() == label {
 				once.Do(func() { l.use(dc) })
 			}
 		})
-		if err := l.takeRemote(ctx, "a", sigKey, rv, webrtc.SDPTypeOffer); err != nil {
+		if err := l.takeRemote(webrtc.SDPTypeOffer, recv); err != nil {
 			return nil, err
 		}
 		answer, err := l.pc.CreateAnswer(nil)
 		if err != nil {
 			return nil, err
 		}
-		if err := l.sendLocal(ctx, role, sigKey, rv, answer); err != nil {
+		if err := l.sendLocal(ctx, answer, send); err != nil {
 			return nil, err
 		}
 	}
@@ -186,8 +233,8 @@ func (l *Link) use(dc *webrtc.DataChannel) {
 
 func (l *Link) lost() { l.goneOnce.Do(func() { close(l.gone) }) }
 
-// sendLocal sets the local description, gathers candidates and sends it sealed.
-func (l *Link) sendLocal(ctx context.Context, role string, sigKey []byte, rv Signaler, d webrtc.SessionDescription) error {
+// sendLocal sets the local description, gathers candidates and sends it.
+func (l *Link) sendLocal(ctx context.Context, d webrtc.SessionDescription, send func(webrtc.SessionDescription) error) error {
 	gathered := webrtc.GatheringCompletePromise(l.pc)
 	if err := l.pc.SetLocalDescription(d); err != nil {
 		return err
@@ -198,32 +245,15 @@ func (l *Link) sendLocal(ctx context.Context, role string, sigKey []byte, rv Sig
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	local := l.pc.LocalDescription()
-	msg, err := json.Marshal(signal{1, local.Type.String(), local.SDP})
-	if err != nil {
-		return err
-	}
-	frame, err := kex.SealSignal(sigKey, role, msg)
-	if err != nil {
-		return err
-	}
-	return rv.Send(ctx, frame)
+	return send(*l.pc.LocalDescription())
 }
 
-func (l *Link) takeRemote(ctx context.Context, from string, sigKey []byte, rv Signaler, want webrtc.SDPType) error {
-	frame, err := rv.Recv(ctx)
+func (l *Link) takeRemote(want webrtc.SDPType, recv func(webrtc.SDPType) (string, error)) error {
+	sdp, err := recv(want)
 	if err != nil {
 		return err
 	}
-	msg, err := kex.OpenSignal(sigKey, from, frame)
-	if err != nil {
-		return err
-	}
-	var s signal
-	if json.Unmarshal(msg, &s) != nil || s.V != 1 || s.Type != want.String() {
-		return kex.ErrTamper
-	}
-	if err := l.pc.SetRemoteDescription(webrtc.SessionDescription{Type: want, SDP: s.SDP}); err != nil {
+	if err := l.pc.SetRemoteDescription(webrtc.SessionDescription{Type: want, SDP: sdp}); err != nil {
 		return fmt.Errorf("the other side sent a connection offer this program does not understand: %w", err)
 	}
 	return nil
@@ -233,20 +263,50 @@ func (l *Link) takeRemote(ctx context.Context, from string, sigKey []byte, rv Si
 func (l *Link) Send(msg []byte) error {
 	l.sendMu.Lock()
 	defer l.sendMu.Unlock()
-	for l.dc.BufferedAmount()+uint64(len(msg)) > maxBuffered {
+	if err := l.Room(len(msg), nil); err != nil {
+		return err
+	}
+	if err := l.dc.Send(msg); err != nil {
+		return ErrClosed
+	}
+	return nil
+}
+
+// Room waits until size more bytes fit under 1 MiB, or until stop closes. Who
+// may stop between two records must ask before sealing: a sealed record that
+// is not sent breaks the counter.
+func (l *Link) Room(size int, stop <-chan struct{}) error {
+	return l.waitBuffer(maxBuffered-uint64(size), stop)
+}
+
+// Drain waits until the other side has everything, or until stop closes.
+func (l *Link) Drain(stop <-chan struct{}) error { return l.waitBuffer(0, stop) }
+
+func (l *Link) waitBuffer(most uint64, stop <-chan struct{}) error {
+	pause := 250 * time.Millisecond // a missed wake-up cannot hang us
+	if most < maxBuffered/2 {
+		pause = 5 * time.Millisecond // the wake-up comes at half
+	}
+	for {
+		select {
+		case <-stop:
+			return ErrStopped
+		default:
+		}
+		if l.dc.BufferedAmount() <= most {
+			return nil
+		}
 		select {
 		case <-l.low:
-		case <-time.After(250 * time.Millisecond): // a missed wake-up cannot hang us
+		case <-time.After(pause):
+		case <-stop:
+			return ErrStopped
 		case <-l.gone:
 			return ErrClosed
 		case <-l.closed:
 			return ErrClosed
 		}
 	}
-	if err := l.dc.Send(msg); err != nil {
-		return ErrClosed
-	}
-	return nil
 }
 
 // Flush waits until the other side has everything, at most for limit.

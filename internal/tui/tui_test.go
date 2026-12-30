@@ -30,6 +30,7 @@ const sixteen = "abandon ability able about above absent absorb abstract absurd 
 
 type fakeChat struct {
 	texts, files []string
+	cancelled    []fileKey
 	burned       int
 	events       chan session.Event
 }
@@ -41,7 +42,11 @@ func (f *fakeChat) SendText(s string) error {
 	f.texts = append(f.texts, s)
 	return nil
 }
-func (f *fakeChat) SendFile(p string) error      { f.files = append(f.files, p); return nil }
+func (f *fakeChat) SendFile(p string) error { f.files = append(f.files, p); return nil }
+func (f *fakeChat) Cancel(out bool, id uint32) error {
+	f.cancelled = append(f.cancelled, fileKey{out, id})
+	return nil
+}
 func (f *fakeChat) Burn()                        { f.burned++ }
 func (f *fakeChat) Events() <-chan session.Event { return f.events }
 func (f *fakeChat) Path() string                 { return "direct, same network" }
@@ -262,7 +267,7 @@ func TestChat(t *testing.T) {
 	f := session.File{ID: 1, Name: "clip.mp4", MIME: "video/mp4", Size: 2 << 20}
 	b.get(session.Event{Kind: session.FileOffered, File: f})
 	b.say("/open 4")
-	b.sees(t, "clip.mp4 is not here")
+	b.sees(t, "clip.mp4 is still arriving, wait for READY")
 	f.Done = 1 << 20
 	b.get(session.Event{Kind: session.FileProgress, File: f})
 	b.sees(t, "[4] clip.mp4  2.0 MB  RECEIVING 50%")
@@ -305,6 +310,37 @@ func TestChat(t *testing.T) {
 	b.sees(t, "YOU BURNED THE CHANNEL", "kept nothing", "Files you wrote with /save")
 	if b.model.chat.conn != nil || b.model.chat.lines != nil || b.items() != 0 {
 		t.Error("the conversation is still in memory")
+	}
+}
+
+func TestCancel(t *testing.T) {
+	b := newBench(termenv.Ascii, 100, 30)
+	b.openChat()
+	b.sees(t, "/cancel")
+	b.say("/cancel")
+	b.sees(t, "no file is moving")
+	b.get(session.Event{Kind: session.LanesChanged, Lanes: 4})
+	b.sees(t, "DIRECT, SAME NETWORK  LANES 4")
+
+	in := session.File{ID: 1, Name: "clip.mp4", Size: 100, Done: 44, Rate: 3355443}
+	out := session.File{ID: 1, Out: true, Name: "plan.pdf", Size: 100, Done: 10}
+	b.get(session.Event{Kind: session.FileProgress, File: in})
+	b.sees(t, "[1] clip.mp4  100 B  RECEIVING 44%  3.2 MB/s")
+	b.say("/cancel")
+	b.get(session.Event{Kind: session.FileOffered, File: out})
+	b.sees(t, "[2] plan.pdf  100 B  SENDING 10%")
+	b.say("/cancel")
+	b.sees(t, "2 files are moving, say which: /cancel 1 or /cancel 2")
+	b.say("/cancel 2")
+	if !slices.Equal(b.chat.cancelled, []fileKey{{false, 1}, {true, 1}}) {
+		t.Error(b.chat.cancelled)
+	}
+	b.get(session.Event{Kind: session.FileFailed, File: in, Err: session.ErrByThem})
+	b.get(session.Event{Kind: session.FileFailed, File: out, Err: session.ErrByYou})
+	b.sees(t, "CANCELLED BY THEM", "CANCELLED BY YOU")
+	for line, want := range map[string]string{"/open 1": "clip.mp4 did not arrive", "/save 1": "clip.mp4 did not arrive", "/open 2": "plan.pdf is your own file", "/cancel 2": "plan.pdf is not moving", "/cancel 9": "nothing with the number 9"} {
+		b.say(line)
+		b.sees(t, want)
 	}
 }
 
@@ -355,6 +391,10 @@ func TestParse(t *testing.T) {
 		{"/save 0", Command{}, true, true},
 		{"/save 2", Command{Name: "save", N: 2}, true, false},
 		{`/save 2 "a b"`, Command{Name: "save", N: 2, Path: "a b"}, true, false},
+		{"/cancel", Command{Name: "cancel"}, true, false},
+		{"/cancel 4", Command{Name: "cancel", N: 4}, true, false},
+		{"/cancel x", Command{}, true, true},
+		{"/cancel 0", Command{}, true, true},
 		{"/", Command{}, true, true},
 		{"/nope", Command{}, true, true},
 	} {

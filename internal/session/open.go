@@ -33,12 +33,16 @@ type Options struct {
 	STUN   []string // host:port
 	// OnStage hears about progress. left is the seconds left in Waiting.
 	OnStage func(stage Stage, left int)
+	// Lanes is how many extra connections may carry files, 0 to MaxLanes.
+	Lanes int
 
 	Loopback   bool            // tests: no network but 127.0.0.1
 	changeKeys func(*kex.Keys) // tests: a side with other keys on the same channel
 	silence    time.Duration   // PING after this, 15 s
 	dead       time.Duration   // give up after this, 45 s
 }
+
+func (o Options) link() link.Options { return link.Options{STUN: o.STUN, Loopback: o.Loopback} }
 
 const connectLimit = 20 * time.Second
 
@@ -86,7 +90,7 @@ func Open(ctx context.Context, phrase string, opts Options) (*Session, error) {
 	cctx, cancel := context.WithTimeout(ctx, connectLimit)
 	defer cancel()
 	stage(Connecting, 0)
-	l, err := link.Dial(cctx, role, keys.Sig[:], rv, link.Options{STUN: opts.STUN, Loopback: opts.Loopback})
+	l, err := link.Dial(cctx, role, keys.Sig[:], rv, opts.link())
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -110,7 +114,7 @@ func Open(ctx context.Context, phrase string, opts Options) (*Session, error) {
 		}
 		return nil, err
 	}
-	s := start(l, ks, opts)
+	s := start(l, ks, role, opts)
 	stage(Opened, 0)
 	return s, nil
 }
