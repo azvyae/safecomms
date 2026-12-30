@@ -31,4 +31,5 @@ A command line chat for exactly two people: end to end encrypted, peer to peer, 
 - Go lives in `~/sdk/go1.27.5/bin`. Tests: `go test ./internal/<package>`.
 - Site: in `site/`, `bun install`, `bun run dev`, `bun test`, `bun run build`. Wrangler runs under Node.
 - Releases: pushing a `v*` tag builds the six binaries and `checksums.txt` in GitHub Actions. The site's `/dl/<file>` and both install scripts point at `releases/latest/download/`, so a release must never be a prerelease.
+- After a release, the `install-check` workflow runs the site's install lines on real Windows (PowerShell 5.1, PowerShell 7, cmd), macOS and Linux and lets two clients talk through the live rendezvous. Run it by hand with `gh workflow run install-check.yml`.
 - The Worker goes live on every push to `main` through Cloudflare Workers Builds (root `/site`).
